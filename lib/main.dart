@@ -58,9 +58,8 @@ class _HomeScreenState extends State<HomeScreen> {
   StreamSubscription? _intentSub;
   final List> _downloadsHistory = [];
 
-  // ⚠️ استبدل YOUR_USERNAME باسم حسابك الحقيقي على GitHub
   final String _githubVersionUrl =
-      'https://raw.githubusercontent.com/YOUR_USERNAME/mawja-app/main/version.json';
+      'https://raw.githubusercontent.com/Hussein1988-ops/mawja/main/version.json';
 
   @override
   void initState() {
