@@ -1,0 +1,32 @@
+name: mawja_downloader
+description: تطبيق موجة لتحميل الفيديوهات والصوتيات والصور - أم مؤمل 92
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # استقبال الروابط والنصوص عند الضغط على "مشاركة" من التطبيقات الأخرى
+  receive_sharing_intent: ^1.8.0
+  # جلب معلومات التحديث من GitHub وتحميل الملفات
+  http: ^1.2.1
+  dio: ^5.4.3
+  # معرفة رقم إصدار التطبيق الحالي
+  package_info_plus: ^8.0.0
+  # تحديد مسارات التخزين وفتح ملفات التحديث والتحميلات
+  path_provider: ^2.1.3
+  open_filex: ^4.4.0
+  permission_handler: ^11.3.1
+  # أيقونات حديثة للواجهة
+  lucide_icons: ^0.257.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
