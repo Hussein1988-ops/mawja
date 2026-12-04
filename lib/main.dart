@@ -56,7 +56,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _appVersion = '1.0.0';
   bool _isCheckingUpdate = false;
   StreamSubscription? _intentSub;
-  final List> _downloadsHistory = >[];
+  final List _downloadsHistory = [];
 
   final String _githubVersionUrl =
       'https://raw.githubusercontent.com/Hussein1988-ops/mawja/main/version.json';
