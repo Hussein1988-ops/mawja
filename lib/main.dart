@@ -56,7 +56,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _appVersion = '1.0.0';
   bool _isCheckingUpdate = false;
   StreamSubscription? _intentSub;
-  final List> _downloadsHistory = [];
+  final List> _downloadsHistory = >[];
 
   final String _githubVersionUrl =
       'https://raw.githubusercontent.com/Hussein1988-ops/mawja/main/version.json';
@@ -77,7 +77,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // استقبال الروابط عند الضغط على "مشاركة" من التطبيقات الأخرى
   void _initSharingListener() {
     ReceiveSharingIntent.instance.getInitialMedia().then((value) {
       if (value.isNotEmpty && value.first.path.isNotEmpty) {
@@ -93,7 +92,6 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  // فتح نافذة اختيار الصيغة والدقة (فيديو / صوت MP3 / صور)
   void _openDownloadSheet(String rawInput) {
     final cleanInput = rawInput.trim();
     if (cleanInput.isEmpty) {
@@ -101,7 +99,6 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    // استخراج الرابط إذا كان النص يحتوي على كلام إضافي مع الرابط
     final urlMatch = RegExp(r'(https?://[^\s]+)').firstMatch(cleanInput);
     final extractedUrl = urlMatch != null ? urlMatch.group(0)! : cleanInput;
 
@@ -128,7 +125,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // فحص التحديثات من GitHub
   Future<void> _checkForUpdates() async {
     setState(() => _isCheckingUpdate = true);
     try {
@@ -156,7 +152,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // نافذة تحميل وتثبيت التحديث الجديد
   void _showUpdateDialog(String newVersion, String apkUrl, String notes) {
     double downloadProgress = 0.0;
     bool isDownloading = false;
@@ -340,7 +335,6 @@ class _HomeScreenState extends State<HomeScreen> {
         padding: const EdgeInsets.all(18.0),
         child: Column(
           children: [
-            // بطاقة الإرشاد السريع للمشاركة
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -369,8 +363,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             const SizedBox(height: 18),
-
-            // حقل إدخال / لصق الرابط
             TextField(
               controller: _urlController,
               decoration: InputDecoration(
@@ -390,8 +382,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             const SizedBox(height: 18),
-
-            // سجل التحميلات الأخيرة
             Expanded(
               child: _downloadsHistory.isEmpty
                   ? const Center(
@@ -446,10 +436,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       },
                     ),
             ),
-
             const SizedBox(height: 12),
-
-            // الختم الرسمي للشركة والمطور
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
