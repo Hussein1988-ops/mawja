@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -5,9 +6,10 @@ import 'package:http/http.dart' as http;
 import 'package:dio/dio.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package_info_plus/package_info_plus.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
+import 'download_sheet.dart';
 
 void main() {
   runApp(const MawjaApp());
@@ -53,8 +55,10 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _urlController = TextEditingController();
   String _appVersion = '1.0.0';
   bool _isCheckingUpdate = false;
+  StreamSubscription? _intentSub;
+  final List> _downloadsHistory = [];
 
-  // ⚠️ هنا تضع رابط ملف version.json من مستودعك على GitHub بعد رفعه
+  // ⚠️ استبدل YOUR_USERNAME باسم حسابك الحقيقي على GitHub
   final String _githubVersionUrl =
       'https://raw.githubusercontent.com/YOUR_USERNAME/mawja-app/main/version.json';
 
@@ -62,25 +66,80 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadAppVersion();
+    _initSharingListener();
   }
 
   Future<void> _loadAppVersion() async {
     final info = await PackageInfo.fromPlatform();
-    setState(() {
-      _appVersion = info.version;
+    if (mounted) {
+      setState(() {
+        _appVersion = info.version;
+      });
+    }
+  }
+
+  // استقبال الروابط عند الضغط على "مشاركة" من التطبيقات الأخرى
+  void _initSharingListener() {
+    ReceiveSharingIntent.instance.getInitialMedia().then((value) {
+      if (value.isNotEmpty && value.first.path.isNotEmpty) {
+        _openDownloadSheet(value.first.path);
+      }
+      ReceiveSharingIntent.instance.reset();
+    });
+
+    _intentSub = ReceiveSharingIntent.instance.getMediaStream().listen((value) {
+      if (value.isNotEmpty && value.first.path.isNotEmpty) {
+        _openDownloadSheet(value.first.path);
+      }
     });
   }
 
-  // دالة فحص التحديثات من GitHub
+  // فتح نافذة اختيار الصيغة والدقة (فيديو / صوت MP3 / صور)
+  void _openDownloadSheet(String rawInput) {
+    final cleanInput = rawInput.trim();
+    if (cleanInput.isEmpty) {
+      _showSnackBar('⚠️ يرجى مشاركة رابط أو لصقه أولاً.');
+      return;
+    }
+
+    // استخراج الرابط إذا كان النص يحتوي على كلام إضافي مع الرابط
+    final urlMatch = RegExp(r'(https?://[^\s]+)').firstMatch(cleanInput);
+    final extractedUrl = urlMatch != null ? urlMatch.group(0)! : cleanInput;
+
+    _urlController.text = extractedUrl;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => DownloadOptionsSheet(
+        url: extractedUrl,
+        onDownloadStarted: (title, type, quality, savedPath) {
+          setState(() {
+            _downloadsHistory.insert(0, {
+              'title': title,
+              'type': type,
+              'quality': quality,
+              'path': savedPath,
+            });
+          });
+          _showSnackBar('✅ تم حفظ الملف في مجلد Download/Mawja');
+        },
+      ),
+    );
+  }
+
+  // فحص التحديثات من GitHub
   Future<void> _checkForUpdates() async {
     setState(() => _isCheckingUpdate = true);
     try {
       final response = await http.get(Uri.parse(_githubVersionUrl));
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
-        final String latestVersion = data['version'];
-        final String apkUrl = data['apk_url'];
-        final String releaseNotes = data['notes'] ?? 'تحسينات في سرعة المحرك ودعم المنصات.';
+        final String latestVersion = data['version'].toString().trim();
+        final String apkUrl = data['apk_url'].toString().trim();
+        final String releaseNotes =
+            data['notes']?.toString() ?? 'تحسينات في سرعة التحميل ودعم المنصات.';
 
         if (latestVersion != _appVersion) {
           if (!mounted) return;
@@ -89,16 +148,16 @@ class _HomeScreenState extends State<HomeScreen> {
           _showSnackBar('✅ أنت تستخدم أحدث إصدار من تطبيق موجة ($_appVersion)');
         }
       } else {
-        _showSnackBar('⚠️ تعذر الاتصال بسيرفر التحديثات، حاول لاحقاً.');
+        _showSnackBar('⚠️ تعذر الوصول إلى ملف التحديث على GitHub.');
       }
     } catch (e) {
-      _showSnackBar('❌ تأكد من اتصالك بالإنترنت أو رابط المستودع.');
+      _showSnackBar('❌ تأكد من اتصالك بالإنترنت أو صحة رابط المستودع.');
     } finally {
       if (mounted) setState(() => _isCheckingUpdate = false);
     }
   }
 
-  // نافذة تأكيد وتحميل التحديث الجديد
+  // نافذة تحميل وتثبيت التحديث الجديد
   void _showUpdateDialog(String newVersion, String apkUrl, String notes) {
     double downloadProgress = 0.0;
     bool isDownloading = false;
@@ -129,7 +188,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(height: 16),
                     if (isDownloading) ...[
                       LinearProgressIndicator(
-                        value: downloadProgress,
+                        value: downloadProgress > 0 ? downloadProgress : null,
                         backgroundColor: Colors.white12,
                         color: const Color(0xFF00D2FF),
                       ),
@@ -167,7 +226,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             apkUrl,
                             savePath,
                             onReceiveProgress: (received, total) {
-                              if (total != -1) {
+                              if (total > 0) {
                                 setDialogState(() {
                                   downloadProgress = received / total;
                                 });
@@ -175,7 +234,6 @@ class _HomeScreenState extends State<HomeScreen> {
                             },
                           );
                           if (context.mounted) Navigator.pop(context);
-                          // فتح ملف APK للتثبيت المباشر
                           await OpenFilex.open(savePath);
                         } catch (e) {
                           setDialogState(() => isDownloading = false);
@@ -193,12 +251,31 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showSnackBar(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message, textDirection: TextDirection.rtl),
         backgroundColor: const Color(0xFF1E293B),
       ),
     );
+  }
+
+  IconData _iconForType(String? type) {
+    switch (type) {
+      case 'audio':
+        return LucideIcons.music;
+      case 'image':
+        return LucideIcons.image;
+      default:
+        return LucideIcons.video;
+    }
+  }
+
+  @override
+  void dispose() {
+    _intentSub?.cancel();
+    _urlController.dispose();
+    super.dispose();
   }
 
   @override
@@ -234,7 +311,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
-          // زر التحديث البارز في أعلى الشاشة
           Padding(
             padding: const EdgeInsets.only(left: 12),
             child: TextButton.icon(
@@ -286,16 +362,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   SizedBox(width: 14),
                   Expanded(
                     child: Text(
-                      'اضغط "مشاركة" من يوتيوب، فيسبوك، تيك توك، أو إنستغرام واختر تطبيق (موجة) للتحميل الفوري بدون نسخ الرابط!',
+                      'اضغط "مشاركة" من يوتيوب، فيسبوك، تيك توك، أو إنستغرام واختر تطبيق (موجة) لتظهر لك خيارات الفيديو والصوت والصور فوراً!',
                       style: TextStyle(fontSize: 13, height: 1.5, color: Colors.white),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
 
-            // حقل لصق الرابط اليدوي (كخيار إضافي)
+            // حقل إدخال / لصق الرابط
             TextField(
               controller: _urlController,
               decoration: InputDecoration(
@@ -306,10 +382,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 prefixIcon: const Icon(LucideIcons.link, color: Color(0xFF00D2FF)),
                 suffixIcon: IconButton(
                   icon: const Icon(LucideIcons.arrowLeftCircle, color: Color(0xFF00D2FF)),
-                  onPressed: () {
-                    // هنا سيتم استدعاء نافذة خيارات الجودة والصيغة
-                    _showSnackBar('جاري تحليل الرابط...');
-                  },
+                  onPressed: () => _openDownloadSheet(_urlController.text),
                 ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
@@ -317,24 +390,65 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 18),
 
-            // قسم التحميلات الأخيرة (فارغ مبدئياً)
-            const Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(LucideIcons.folderDown, size: 54, color: Colors.white12),
-                    SizedBox(height: 12),
-                    Text(
-                      'لا توجد تحميلات نشطة حالياً',
-                      style: TextStyle(color: Colors.white38, fontSize: 15),
+            // سجل التحميلات الأخيرة
+            Expanded(
+              child: _downloadsHistory.isEmpty
+                  ? const Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(LucideIcons.folderDown, size: 54, color: Colors.white12),
+                          SizedBox(height: 12),
+                          Text(
+                            'لا توجد تحميلات نشطة حالياً',
+                            style: TextStyle(color: Colors.white38, fontSize: 15),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: _downloadsHistory.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final item = _downloadsHistory[index];
+                        return ListTile(
+                          tileColor: const Color(0xFF151C2C),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            side: const BorderSide(color: Colors.white10),
+                          ),
+                          leading: Icon(
+                            _iconForType(item['type']),
+                            color: const Color(0xFF00D2FF),
+                          ),
+                          title: Text(
+                            item['title'] ?? 'ملف محمّل',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                          subtitle: Text(
+                            item['quality'] ?? '',
+                            style: const TextStyle(fontSize: 11, color: Colors.white60),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(LucideIcons.externalLink, color: Color(0xFF00D2FF)),
+                            onPressed: () async {
+                              if (item['path'] != null && File(item['path']!).existsSync()) {
+                                await OpenFilex.open(item['path']!);
+                              } else {
+                                _showSnackBar('الملف غير موجود في المسار المحدد.');
+                              }
+                            },
+                          ),
+                        );
+                      },
                     ),
-                  ],
-                ),
-              ),
             ),
+
+            const SizedBox(height: 12),
 
             // الختم الرسمي للشركة والمطور
             Container(
