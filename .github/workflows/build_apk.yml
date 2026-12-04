@@ -30,10 +30,14 @@ jobs:
 
       - name: Generate Missing Android Project Files
         run: |
-          cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml
+          if [ -f android/app/src/main/AndroidManifest.xml ]; then
+            cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml
+          fi
           flutter create . --platforms=android --project-name=mawja_downloader
-          mkdir -p android/app/src/main
-          cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          if [ -f /tmp/AndroidManifest.xml ]; then
+            mkdir -p android/app/src/main
+            cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          fi
 
       - name: Install dependencies
         run: flutter pub get
@@ -66,6 +70,11 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Set up Visual Studio Environment
+        uses: ilam/msvc-dev-cmd@v1
+        with:
+          arch: x64
 
       - name: Set up Flutter for Windows
         uses: subosito/flutter-action@v2
@@ -109,7 +118,10 @@ jobs:
         run: flutter pub get
 
       - name: Build Windows Release EXE
-        run: flutter build windows --release
+        shell: pwsh
+        run: |
+          $env:CMAKE_GENERATOR = "Visual Studio 17 2022"
+          flutter build windows --release
 
       - name: Package Windows App for Release
         shell: pwsh
