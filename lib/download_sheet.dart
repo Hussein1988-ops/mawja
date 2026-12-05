@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
+import 'package:http/http.dart' as http;
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -46,28 +48,28 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       title: 'فيديو MP4 — 1080p Full HD',
       subtitle: 'جودة عالية جداً • صوت وصورة',
       type: 'video',
-      formatId: 'bestvideo[height<=1080]+bestaudio/best[height<=1080]',
+      formatId: '1080',
       icon: LucideIcons.tv,
     ),
     DownloadOption(
       title: 'فيديو MP4 — 720p HD',
       subtitle: 'جودة ممتازة وحجم متوازن',
       type: 'video',
-      formatId: 'bestvideo[height<=720]+bestaudio/best[height<=720]',
+      formatId: '720',
       icon: LucideIcons.video,
     ),
     DownloadOption(
       title: 'فيديو MP4 — 480p',
       subtitle: 'توفير بيانات وسرعة تحميل عالية',
       type: 'video',
-      formatId: 'bestvideo[height<=480]+bestaudio/best[height<=480]',
+      formatId: '480',
       icon: LucideIcons.film,
     ),
     DownloadOption(
       title: 'فيديو MP4 — 360p',
       subtitle: 'أصغر حجم مناسب للإنترنت الضعيف',
       type: 'video',
-      formatId: 'bestvideo[height<=360]+bestaudio/best[height<=360]',
+      formatId: '360',
       icon: LucideIcons.smartphone,
     ),
   ];
@@ -119,14 +121,76 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
     }
   }
 
+  // استخراج الرابط المباشر عبر خدمة استخراج خارجية عند الحاجة
+  Future<String?> _resolveDirectMediaUrl(String sourceUrl, DownloadOption option) async {
+    // إذا كان الرابط ينتهي بامتداد ملف مباشر
+    final lower = sourceUrl.toLowerCase();
+    if (lower.endsWith('.mp4') ||
+        lower.endsWith('.mp3') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp')) {
+      return sourceUrl;
+    }
+
+    // تجربة خدمة استخراج عامة (قد تتطلب ضبط endpoint أو سيرفر خاص للاستقرار)
+    try {
+      final response = await http.post(
+        Uri.parse('https://api.cobalt.tools/'),
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'url': sourceUrl,
+          'downloadMode': option.type == 'audio' ? 'audio' : 'auto',
+          'videoQuality': option.formatId == 'original' ? 'max' : option.formatId,
+        }),
+      ).timeout(const Duration(seconds: 20));
+
+      if (response.statusCode == 200) {
+        final jsonData = jsonDecode(response.body);
+        if (jsonData is Map && jsonData['url'] != null) {
+          return jsonData['url'].toString();
+        }
+        if (jsonData is Map && jsonData['picker'] is List && (jsonData['picker'] as List).isNotEmpty) {
+          final firstItem = (jsonData['picker'] as List).first;
+          if (firstItem is Map && firstItem['url'] != null) {
+            return firstItem['url'].toString();
+          }
+        }
+      }
+    } catch (_) {
+      // نتجاهل خطأ الاتصال بالخدمة الخارجية ونظهر رسالة واضحة للمستخدم
+    }
+    return null;
+  }
+
   Future<void> _startDownload(DownloadOption option) async {
     setState(() {
       _isDownloading = true;
       _progress = 0.0;
-      _statusText = 'جاري تجهيز التحميل: ${option.title}...';
+      _statusText = 'جاري استخراج الرابط المباشر...';
     });
 
     try {
+      final directUrl = await _resolveDirectMediaUrl(widget.url, option);
+      if (directUrl == null || directUrl.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _isDownloading = false;
+          _statusText =
+              'تعذر استخراج رابط وسائط مباشر لهذا الرابط. المنصة قد تمنع التحميل المباشر أو تتطلب ربط خدمة استخراج (yt-dlp).';
+        });
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _statusText = 'جاري تحميل ${option.title}...';
+      });
+
       final folderPath = await _getDownloadDirectory();
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final String extension = option.type == 'audio'
@@ -138,8 +202,14 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       final String filePath = '$folderPath/$fileName';
 
       await Dio().download(
-        widget.url,
+        directUrl,
         filePath,
+        options: Options(
+          headers: {
+            'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          },
+        ),
         onReceiveProgress: (received, total) {
           if (total > 0 && mounted) {
             setState(() {
@@ -150,6 +220,22 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
           }
         },
       );
+
+      final file = File(filePath);
+      final fileSize = await file.length();
+      // فحص بسيط: إذا الملف صغير جداً (أقل من 5 كيلوبايت) غالباً ليس ملف فيديو/صوت صالح
+      if (fileSize < 5000) {
+        if (await file.exists()) {
+          await file.delete();
+        }
+        if (!mounted) return;
+        setState(() {
+          _isDownloading = false;
+          _statusText =
+              'الملف المستلم غير صالح للتشغيل (حجمه صغير جداً أو صفحة ويب وليس ملف وسائط).';
+        });
+        return;
+      }
 
       if (!mounted) return;
       widget.onDownloadStarted(
@@ -164,7 +250,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       setState(() {
         _isDownloading = false;
         _statusText =
-            'تعذر التحميل المباشر؛ تأكد من صحة الرابط أو ربط محرك التحميل المحلي.';
+            'فشل التحميل؛ تأكد من صحة الرابط أو اتصال الإنترنت.';
       });
     }
   }
@@ -217,7 +303,6 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
             ),
             const SizedBox(height: 16),
 
-            // أزرار التبديل بين: فيديو - صوت MP3 - صور
             Row(
               children: [
                 _buildCategoryTab('فيديو', 'video', LucideIcons.video),
