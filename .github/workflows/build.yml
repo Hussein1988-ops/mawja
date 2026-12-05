@@ -1,0 +1,107 @@
+name: Build Mawja
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: '3.27.4'
+
+jobs:
+  # ===================== نسخة الأندرويد APK =====================
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Generate Android template if missing
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --project-name mawja_downloader .
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Read app version
+        id: ver
+        run: |
+          echo "v=$(grep '^version:' pubspec.yaml | sed 's/version: *//' | cut -d+ -f1)" >> $GITHUB_OUTPUT
+
+      - name: Rename APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk mawja-v${{ steps.ver.outputs.v }}.apk
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Mawja v${{ steps.ver.outputs.v }}
+          files: mawja-v${{ steps.ver.outputs.v }}.apk
+
+  # ===================== نسخة ويندوز EXE =====================
+  build-windows-exe:
+    runs-on: windows-2022   # <-- هذا هو الإصلاح (فيه Visual Studio 2022)
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter for Windows
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Generate Windows template if missing
+        shell: pwsh
+        run: |
+          if (-not (Test-Path windows)) {
+            flutter create --platforms=windows --project-name mawja_downloader .
+          }
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Windows Release EXE
+        run: flutter build windows --release
+
+      - name: Read app version
+        id: ver
+        shell: pwsh
+        run: |
+          $line = (Select-String -Path pubspec.yaml -Pattern '^version:').Line
+          $v = ($line -replace 'version:\s*','').Split('+')[0]
+          "v=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Package Windows App for Release
+        shell: pwsh
+        run: |
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Mawja-Windows-v${{ steps.ver.outputs.v }}.zip
+
+      - name: Publish Windows App to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Mawja v${{ steps.ver.outputs.v }}
+          files: Mawja-Windows-v${{ steps.ver.outputs.v }}.zip
