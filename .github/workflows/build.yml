@@ -41,6 +41,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Generate app icons
+        run: dart run flutter_launcher_icons
+
       - name: Build APK
         run: flutter build apk --release
 
@@ -61,7 +64,7 @@ jobs:
 
   # ===================== نسخة ويندوز EXE =====================
   build-windows-exe:
-    runs-on: windows-2022
+    runs-on: windows-2022   # <-- هذا هو الإصلاح (فيه Visual Studio 2022)
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -79,6 +82,10 @@ jobs:
           if (-not (Test-Path windows)) {
             flutter create --platforms=windows --project-name mawja_downloader .
           }
+
+      - name: Apply Windows app icon
+        shell: pwsh
+        run: Copy-Item assets/icon/app_icon.ico windows/runner/resources/app_icon.ico -Force
 
       - name: Install dependencies
         run: flutter pub get
