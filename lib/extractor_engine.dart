@@ -10,6 +10,7 @@ class MediaOption {
   final String url;
   final String ext;
   final int height;
+  final String? fileName; // الاسم الأصلي للملف (للملفات والبرامج)
 
   const MediaOption({
     required this.title,
@@ -18,6 +19,7 @@ class MediaOption {
     required this.url,
     required this.ext,
     this.height = 0,
+    this.fileName,
   });
 }
 
@@ -26,15 +28,18 @@ class ExtractResult {
   final List<MediaOption> videos;
   final List<MediaOption> audios;
   final List<MediaOption> images;
+  final List<MediaOption> files;
 
   ExtractResult({
     this.title,
     this.videos = const [],
     this.audios = const [],
     this.images = const [],
+    this.files = const [],
   });
 
-  bool get isEmpty => videos.isEmpty && audios.isEmpty && images.isEmpty;
+  bool get isEmpty =>
+      videos.isEmpty && audios.isEmpty && images.isEmpty && files.isEmpty;
 }
 
 /// المحرّك الداخلي: يحلّ مكان السيرفر، يشتغل داخل التطبيق نفسه
@@ -48,7 +53,120 @@ class ExtractorEngine {
     }
     final direct = _direct(clean);
     if (direct != null) return direct;
+
+    // روابط التحميل المباشر التي ليس لها امتداد واضح (نفحص نوع الملف أولاً)
+    final isFacebook = lower.contains('facebook.com') ||
+        lower.contains('fb.watch') ||
+        lower.contains('fb.com');
+    if (!isFacebook) {
+      final probed = await _probe(clean);
+      if (probed != null) return probed;
+    }
+
     return _webPage(clean); // فيسبوك + أي صفحة فيها og:video
+  }
+
+  // ------------------------- أدوات الأسماء -------------------------
+  static String _safeDecode(String s) {
+    try {
+      return Uri.decodeComponent(s);
+    } catch (_) {
+      return s;
+    }
+  }
+
+  static String _nameFromUrl(String url) {
+    final seg = Uri.tryParse(url)
+            ?.pathSegments
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        [];
+    if (seg.isEmpty) return 'file';
+    return _safeDecode(seg.last);
+  }
+
+  static String _extOf(String name) {
+    final dot = name.lastIndexOf('.');
+    if (dot < 0 || dot == name.length - 1) return 'bin';
+    return name.substring(dot + 1).toLowerCase();
+  }
+
+  static String _fileKind(String ext) {
+    const programs = ['exe', 'msi', 'apk', 'dmg', 'deb', 'appimage'];
+    return programs.contains(ext) ? 'برنامج' : 'ملف';
+  }
+
+  // ------------------------- فحص رابط مباشر بدون امتداد (HEAD) -------------------------
+  static Future<ExtractResult?> _probe(String url) async {
+    try {
+      final res = await http.head(Uri.parse(url), headers: {
+        'User-Agent': _desktopUA,
+      }).timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return null;
+
+      final type = (res.headers['content-type'] ?? '').toLowerCase();
+      if (type.isEmpty || type.contains('text/html')) return null;
+
+      var name = _nameFromUrl(url);
+      final cd = res.headers['content-disposition'];
+      if (cd != null) {
+        final m = RegExp(r'filename\*?=(?:UTF-8\x27\x27)?([^;]+)',
+                caseSensitive: false)
+            .firstMatch(cd);
+        if (m != null) {
+          final n = _safeDecode(m.group(1)!.replaceAll('"', '').trim());
+          if (n.isNotEmpty) name = n;
+        }
+      }
+      final len = int.tryParse(res.headers['content-length'] ?? '');
+      final sizeText = (len != null && len > 0) ? _mb(len) : 'حجم غير معروف';
+      final ext = _extOf(name);
+
+      if (type.startsWith('video/')) {
+        return ExtractResult(videos: [
+          MediaOption(
+              title: 'فيديو مباشر ($ext)',
+              subtitle: sizeText,
+              type: 'video',
+              url: url,
+              ext: ext == 'bin' ? 'mp4' : ext,
+              fileName: name)
+        ]);
+      }
+      if (type.startsWith('audio/')) {
+        return ExtractResult(audios: [
+          MediaOption(
+              title: 'ملف صوتي ($ext)',
+              subtitle: sizeText,
+              type: 'audio',
+              url: url,
+              ext: ext == 'bin' ? 'mp3' : ext,
+              fileName: name)
+        ]);
+      }
+      if (type.startsWith('image/')) {
+        return ExtractResult(images: [
+          MediaOption(
+              title: 'تحميل الصورة (Original)',
+              subtitle: sizeText,
+              type: 'image',
+              url: url,
+              ext: ext == 'bin' ? 'jpg' : ext,
+              fileName: name)
+        ]);
+      }
+      return ExtractResult(files: [
+        MediaOption(
+            title: '${_fileKind(ext)}: $name',
+            subtitle: sizeText,
+            type: 'file',
+            url: url,
+            ext: ext,
+            fileName: name)
+      ]);
+    } catch (_) {
+      return null;
+    }
   }
 
   static String _mb(int bytes) =>
@@ -122,12 +240,31 @@ class ExtractorEngine {
     const video = ['.mp4', '.webm', '.mkv', '.mov'];
     const audio = ['.mp3', '.m4a', '.aac', '.ogg', '.wav'];
     const image = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+    const fileExts = [
+      '.exe', '.msi', '.zip', '.rar', '.7z', '.apk', '.iso', '.pdf',
+      '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.dmg', '.deb',
+      '.tar', '.gz', '.appimage'
+    ];
 
     String? match(List<String> exts) {
       for (final e in exts) {
         if (path.endsWith(e)) return e.substring(1);
       }
       return null;
+    }
+
+    final f = match(fileExts);
+    if (f != null) {
+      final name = _nameFromUrl(url);
+      return ExtractResult(files: [
+        MediaOption(
+            title: '${_fileKind(f)}: $name',
+            subtitle: 'ملف مباشر (${f.toUpperCase()})',
+            type: 'file',
+            url: url,
+            ext: f,
+            fileName: name)
+      ]);
     }
 
     final v = match(video);
