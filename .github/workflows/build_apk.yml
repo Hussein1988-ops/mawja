@@ -28,7 +28,7 @@ jobs:
           flutter-version: '3.24.0'
           channel: 'stable'
 
-      - name: Generate Missing Android Project Files
+      - name: Generate & Update Android Project Files
         run: |
           if [ -f android/app/src/main/AndroidManifest.xml ]; then
             cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml
@@ -37,6 +37,13 @@ jobs:
           if [ -f /tmp/AndroidManifest.xml ]; then
             mkdir -p android/app/src/main
             cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          fi
+          if [ -f android/build.gradle ]; then
+            sed -i "s/ext.kotlin_version = '[^']*'/ext.kotlin_version = '1.9.24'/g" android/build.gradle
+            sed -i 's/ext.kotlin_version = "[^"]*"/ext.kotlin_version = "1.9.24"/g' android/build.gradle
+          fi
+          if [ -f android/settings.gradle ]; then
+            sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "1.9.24"/g' android/settings.gradle
           fi
 
       - name: Install dependencies
@@ -120,7 +127,7 @@ jobs:
             $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
             $devCmd = Join-Path $vsPath "Common7\Tools\VsDevCmd.bat"
             if (Test-Path $devCmd) {
-              cmd /c "`"$devCmd`" -arch=x64 && flutter build windows --release"
+              cmd /c "`"$devCmd`" -arch=x64 -host_arch=x64 && flutter build windows --release"
               exit $LASTEXITCODE
             }
           }
