@@ -1,5 +1,6 @@
 {
-  "version": "1.0.1",
-  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.1/mawja-v1.0.1.apk",
-  "notes": "تحديث جديد لتطبيق موجة: تحسين الأداء وسرعة التحميل ودعم المنصات."
+  "version": "1.0.2",
+  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.2/mawja-v1.0.2.apk",
+  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.2/Mawja-Windows-v1.0.2.zip",
+  "notes": "واجهة جديدة بحركات وأنميشن، أيقونة جديدة، وتحميل الملفات والبرامج على ويندوز."
 }

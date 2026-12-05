@@ -1,7 +1,7 @@
 name: mawja_downloader
 description: تطبيق موجة لتحميل الفيديوهات والصوتيات والصور - أم مؤمل 92
 publish_to: 'none'
-version: 1.0.1+1
+version: 1.0.2+3
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -29,6 +29,17 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
+  # توليد أيقونة الأندرويد تلقائياً من assets/icon
+  flutter_launcher_icons: ^0.14.1
+
+# إعدادات الأيقونة (تُستخدم في خطوة البناء)
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/icon/icon.png"
+  adaptive_icon_background: "#0B0F19"
+  adaptive_icon_foreground: "assets/icon/icon_fg.png"
+  min_sdk_android: 21
 
 flutter:
   uses-material-design: true
