@@ -22,6 +22,8 @@ dependencies:
   permission_handler: ^11.3.1
   # أيقونات حديثة للواجهة
   lucide_icons: ^0.257.0
+  # مكتبة استخراج يوتيوب (الصوت والفيديو بجودات مختلفة)
+  youtube_explode_dart: ^2.3.0
 
 dev_dependencies:
   flutter_test:
