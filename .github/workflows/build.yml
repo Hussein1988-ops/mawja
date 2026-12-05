@@ -35,6 +35,9 @@ jobs:
       - name: Generate missing Android files
         run: flutter create --platforms=android .
 
+      - name: Fix Java/Kotlin target mismatch (receive_sharing_intent)
+        run: echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
+
       - name: Install dependencies
         run: flutter pub get
 
