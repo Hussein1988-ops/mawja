@@ -81,7 +81,7 @@ jobs:
       - name: Set up Flutter for Windows
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.0'
+          flutter-version: '3.27.4'
           channel: 'stable'
 
       - name: Generate Windows Template & Custom App Icon
