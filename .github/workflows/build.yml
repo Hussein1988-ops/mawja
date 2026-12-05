@@ -32,11 +32,8 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Generate Android template if missing
-        run: |
-          if [ ! -d android ]; then
-            flutter create --platforms=android --project-name mawja_downloader .
-          fi
+      - name: Generate missing Android files
+        run: flutter create --platforms=android .
 
       - name: Install dependencies
         run: flutter pub get
@@ -61,7 +58,7 @@ jobs:
 
   # ===================== نسخة ويندوز EXE =====================
   build-windows-exe:
-    runs-on: windows-2022   # <-- هذا هو الإصلاح (فيه Visual Studio 2022)
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
