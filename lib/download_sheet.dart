@@ -1,8 +1,7 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
-import 'package:http/http.dart' as http;
+import 'extractor_engine.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -10,14 +9,16 @@ class DownloadOption {
   final String title;
   final String subtitle;
   final String type; // 'video', 'audio', 'image'
-  final String formatId;
+  final String url; // الرابط المباشر القادم من السيرفر
+  final String ext;
   final IconData icon;
 
   DownloadOption({
     required this.title,
     required this.subtitle,
     required this.type,
-    required this.formatId,
+    required this.url,
+    required this.ext,
     required this.icon,
   });
 }
@@ -38,171 +39,117 @@ class DownloadOptionsSheet extends StatefulWidget {
 }
 
 class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
-  String _selectedCategory = 'video'; // 'video', 'audio', 'image'
+  String _selectedCategory = 'video';
+  bool _loading = true; // جاري جلب الجودات من السيرفر
+  String _error = '';
   bool _isDownloading = false;
   double _progress = 0.0;
   String _statusText = '';
 
-  final List<DownloadOption> _videoOptions = [
-    DownloadOption(
-      title: 'فيديو MP4 — 1080p Full HD',
-      subtitle: 'جودة عالية جداً • صوت وصورة',
-      type: 'video',
-      formatId: '1080',
-      icon: LucideIcons.tv,
-    ),
-    DownloadOption(
-      title: 'فيديو MP4 — 720p HD',
-      subtitle: 'جودة ممتازة وحجم متوازن',
-      type: 'video',
-      formatId: '720',
-      icon: LucideIcons.video,
-    ),
-    DownloadOption(
-      title: 'فيديو MP4 — 480p',
-      subtitle: 'توفير بيانات وسرعة تحميل عالية',
-      type: 'video',
-      formatId: '480',
-      icon: LucideIcons.film,
-    ),
-    DownloadOption(
-      title: 'فيديو MP4 — 360p',
-      subtitle: 'أصغر حجم مناسب للإنترنت الضعيف',
-      type: 'video',
-      formatId: '360',
-      icon: LucideIcons.smartphone,
-    ),
-  ];
+  List<DownloadOption> _videoOptions = [];
+  List<DownloadOption> _audioOptions = [];
+  List<DownloadOption> _imageOptions = [];
 
-  final List<DownloadOption> _audioOptions = [
-    DownloadOption(
-      title: 'صوت MP3 — 320 kbps',
-      subtitle: 'نقاوة استوديو عالية جداً',
-      type: 'audio',
-      formatId: '320',
-      icon: LucideIcons.music,
-    ),
-    DownloadOption(
-      title: 'صوت MP3 — 192 kbps',
-      subtitle: 'جودة صوت واضحة وحجم مناسب',
-      type: 'audio',
-      formatId: '192',
-      icon: LucideIcons.headphones,
-    ),
-    DownloadOption(
-      title: 'صوت MP3 — 128 kbps',
-      subtitle: 'حجم خفيف جداً للمقاطع الطويلة',
-      type: 'audio',
-      formatId: '128',
-      icon: LucideIcons.volume2,
-    ),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _fetchOptions();
+  }
 
-  final List<DownloadOption> _imageOptions = [
-    DownloadOption(
-      title: 'تحميل الصورة بأعلى دقة (Original)',
-      subtitle: 'حفظ مباشر إلى مجلد التحميلات',
-      type: 'image',
-      formatId: 'original',
-      icon: LucideIcons.image,
-    ),
-  ];
+  IconData _iconForHeight(int h) {
+    if (h >= 1080) return LucideIcons.tv;
+    if (h >= 720) return LucideIcons.video;
+    if (h >= 480) return LucideIcons.film;
+    return LucideIcons.smartphone;
+  }
 
-  Future<String> _getDownloadDirectory() async {
-    if (Platform.isAndroid) {
-      final dir = Directory('/storage/emulated/0/Download/Mawja');
-      if (!await dir.exists()) {
-        await dir.create(recursive: true);
-      }
-      return dir.path;
+  DownloadOption _toOption(MediaOption m) {
+    IconData icon;
+    if (m.type == 'audio') {
+      icon = LucideIcons.music;
+    } else if (m.type == 'image') {
+      icon = LucideIcons.image;
     } else {
-      final dir = await getApplicationDocumentsDirectory();
-      return dir.path;
+      icon = _iconForHeight(m.height);
+    }
+    return DownloadOption(
+      title: m.title,
+      subtitle: m.subtitle,
+      type: m.type,
+      url: m.url,
+      ext: m.ext,
+      icon: icon,
+    );
+  }
+
+  /// يستخدم المحرّك الداخلي لاستخراج الروابط
+  Future<void> _fetchOptions() async {
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+
+    try {
+      final r = await ExtractorEngine.extract(widget.url);
+      if (r.isEmpty) throw Exception('no media found');
+
+      if (!mounted) return;
+      setState(() {
+        _videoOptions = r.videos.map(_toOption).toList();
+        _audioOptions = r.audios.map(_toOption).toList();
+        _imageOptions = r.images.map(_toOption).toList();
+        // افتح أول تبويب فيه نتائج
+        if (_videoOptions.isEmpty) {
+          _selectedCategory = _audioOptions.isNotEmpty ? 'audio' : 'image';
+        }
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error =
+            'تعذر استخراج الرابط. تأكد أن الفيديو عام (ليس خاصاً) وأن الرابط صحيح، ثم أعد المحاولة.';
+      });
     }
   }
 
-  // استخراج الرابط المباشر عبر خدمة استخراج خارجية عند الحاجة
-  Future<String?> _resolveDirectMediaUrl(String sourceUrl, DownloadOption option) async {
-    // إذا كان الرابط ينتهي بامتداد ملف مباشر
-    final lower = sourceUrl.toLowerCase();
-    if (lower.endsWith('.mp4') ||
-        lower.endsWith('.mp3') ||
-        lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.png') ||
-        lower.endsWith('.webp')) {
-      return sourceUrl;
-    }
-
-    // تجربة خدمة استخراج عامة (قد تتطلب ضبط endpoint أو سيرفر خاص للاستقرار)
-    try {
-      final response = await http.post(
-        Uri.parse('https://api.cobalt.tools/'),
-        headers: {
-          'Accept': 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'url': sourceUrl,
-          'downloadMode': option.type == 'audio' ? 'audio' : 'auto',
-          'videoQuality': option.formatId == 'original' ? 'max' : option.formatId,
-        }),
-      ).timeout(const Duration(seconds: 20));
-
-      if (response.statusCode == 200) {
-        final jsonData = jsonDecode(response.body);
-        if (jsonData is Map && jsonData['url'] != null) {
-          return jsonData['url'].toString();
+  Future<String> _getDownloadDirectory() async {
+    if (Platform.isAndroid) {
+      try {
+        final dir = Directory('/storage/emulated/0/Download/Mawja');
+        if (!await dir.exists()) {
+          await dir.create(recursive: true);
         }
-        if (jsonData is Map && jsonData['picker'] is List && (jsonData['picker'] as List).isNotEmpty) {
-          final firstItem = (jsonData['picker'] as List).first;
-          if (firstItem is Map && firstItem['url'] != null) {
-            return firstItem['url'].toString();
-          }
-        }
+        // اختبار الكتابة (أندرويد 11+ قد يمنعها)
+        final test = File('${dir.path}/.test');
+        await test.writeAsString('1');
+        await test.delete();
+        return dir.path;
+      } catch (_) {
+        final ext = await getExternalStorageDirectory();
+        if (ext != null) return ext.path;
       }
-    } catch (_) {
-      // نتجاهل خطأ الاتصال بالخدمة الخارجية ونظهر رسالة واضحة للمستخدم
     }
-    return null;
+    final dir = await getApplicationDocumentsDirectory();
+    return dir.path;
   }
 
   Future<void> _startDownload(DownloadOption option) async {
     setState(() {
       _isDownloading = true;
       _progress = 0.0;
-      _statusText = 'جاري استخراج الرابط المباشر...';
+      _statusText = 'جاري تحميل ${option.title}...';
     });
 
     try {
-      final directUrl = await _resolveDirectMediaUrl(widget.url, option);
-      if (directUrl == null || directUrl.isEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _isDownloading = false;
-          _statusText =
-              'تعذر استخراج رابط وسائط مباشر لهذا الرابط. المنصة قد تمنع التحميل المباشر أو تتطلب ربط خدمة استخراج (yt-dlp).';
-        });
-        return;
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _statusText = 'جاري تحميل ${option.title}...';
-      });
-
       final folderPath = await _getDownloadDirectory();
       final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final String extension = option.type == 'audio'
-          ? 'mp3'
-          : option.type == 'image'
-              ? 'jpg'
-              : 'mp4';
-      final String fileName = 'Mawja_${option.type}_$timestamp.$extension';
+      final String fileName = 'Mawja_${option.type}_$timestamp.${option.ext}';
       final String filePath = '$folderPath/$fileName';
 
       await Dio().download(
-        directUrl,
+        option.url,
         filePath,
         options: Options(
           headers: {
@@ -223,7 +170,6 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
 
       final file = File(filePath);
       final fileSize = await file.length();
-      // فحص بسيط: إذا الملف صغير جداً (أقل من 5 كيلوبايت) غالباً ليس ملف فيديو/صوت صالح
       if (fileSize < 5000) {
         if (await file.exists()) {
           await file.delete();
@@ -232,7 +178,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
         setState(() {
           _isDownloading = false;
           _statusText =
-              'الملف المستلم غير صالح للتشغيل (حجمه صغير جداً أو صفحة ويب وليس ملف وسائط).';
+              'الملف المستلم غير صالح (حجمه صغير جداً). جرّب جودة أخرى.';
         });
         return;
       }
@@ -249,8 +195,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       if (!mounted) return;
       setState(() {
         _isDownloading = false;
-        _statusText =
-            'فشل التحميل؛ تأكد من صحة الرابط أو اتصال الإنترنت.';
+        _statusText = 'فشل التحميل؛ جرّب جودة أخرى أو أعد المحاولة.';
       });
     }
   }
@@ -302,19 +247,46 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
               style: const TextStyle(fontSize: 12, color: Color(0xFF00D2FF)),
             ),
             const SizedBox(height: 16),
-
             Row(
               children: [
                 _buildCategoryTab('فيديو', 'video', LucideIcons.video),
                 const SizedBox(width: 8),
-                _buildCategoryTab('صوت MP3', 'audio', LucideIcons.music),
+                _buildCategoryTab('صوت', 'audio', LucideIcons.music),
                 const SizedBox(width: 8),
                 _buildCategoryTab('صور', 'image', LucideIcons.image),
               ],
             ),
             const SizedBox(height: 16),
-
-            if (_isDownloading) ...[
+            if (_loading) ...[
+              const LinearProgressIndicator(
+                backgroundColor: Colors.white12,
+                color: Color(0xFF00D2FF),
+              ),
+              const SizedBox(height: 10),
+              const Center(
+                child: Text(
+                  'جاري جلب الجودات المتاحة...',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: Color(0xFF00D2FF)),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ] else if (_error.isNotEmpty) ...[
+              Text(
+                _error,
+                style: const TextStyle(fontSize: 13, color: Colors.amberAccent),
+              ),
+              const SizedBox(height: 10),
+              Center(
+                child: TextButton.icon(
+                  onPressed: _fetchOptions,
+                  icon: const Icon(LucideIcons.refreshCw,
+                      color: Color(0xFF00D2FF), size: 18),
+                  label: const Text('إعادة المحاولة',
+                      style: TextStyle(color: Color(0xFF00D2FF))),
+                ),
+              ),
+            ] else if (_isDownloading) ...[
               LinearProgressIndicator(
                 value: _progress > 0 ? _progress : null,
                 backgroundColor: Colors.white12,
@@ -337,40 +309,53 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                 ),
                 const SizedBox(height: 10),
               ],
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: currentList.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final item = currentList[index];
-                    return ListTile(
-                      tileColor: const Color(0xFF0B0F19),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        side: const BorderSide(color: Colors.white10),
-                      ),
-                      leading: Icon(item.icon, color: const Color(0xFF00D2FF)),
-                      title: Text(
-                        item.title,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
+              if (currentList.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Center(
+                    child: Text(
+                      'لا توجد خيارات متاحة لهذا النوع في هذا الرابط.',
+                      style: const TextStyle(fontSize: 13, color: Colors.white60),
+                    ),
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: currentList.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final item = currentList[index];
+                      return ListTile(
+                        tileColor: const Color(0xFF0B0F19),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: const BorderSide(color: Colors.white10),
                         ),
-                      ),
-                      subtitle: Text(
-                        item.subtitle,
-                        style: const TextStyle(fontSize: 12, color: Colors.white60),
-                      ),
-                      trailing: const Icon(
-                        LucideIcons.downloadCloud,
-                        color: Color(0xFF00D2FF),
-                      ),
-                      onTap: () => _startDownload(item),
-                    );
-                  },
+                        leading:
+                            Icon(item.icon, color: const Color(0xFF00D2FF)),
+                        title: Text(
+                          item.title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
+                        subtitle: Text(
+                          item.subtitle,
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.white60),
+                        ),
+                        trailing: const Icon(
+                          LucideIcons.downloadCloud,
+                          color: Color(0xFF00D2FF),
+                        ),
+                        onTap: () => _startDownload(item),
+                      );
+                    },
+                  ),
                 ),
-              ),
             ],
             const SizedBox(height: 12),
           ],
