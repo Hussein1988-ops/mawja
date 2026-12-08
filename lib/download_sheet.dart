@@ -14,6 +14,7 @@ class DownloadOption {
   final String? fileName;
   final IconData icon;
   final Object? source; // مصدر المكتبة (يوتيوب)
+  final Object? mergeAudio; // ستريم صوت يُدمج مع الفيديو (جودات عالية)
 
   DownloadOption({
     required this.title,
@@ -24,6 +25,7 @@ class DownloadOption {
     required this.icon,
     this.fileName,
     this.source,
+    this.mergeAudio,
   });
 }
 
@@ -90,6 +92,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       ext: m.ext,
       fileName: m.fileName,
       source: m.source,
+      mergeAudio: m.mergeAudio,
       icon: icon,
     );
   }
@@ -147,8 +150,12 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
         // أندرويد: خدمة بالخلفية + إشعار تقدم (تكمل حتى لو أُغلقت اللوحة)
         final int? tag =
             option.source != null ? ExtractorEngine.streamTag(option.source!) : null;
+        final int? audioTag = option.mergeAudio != null
+            ? ExtractorEngine.streamTag(option.mergeAudio!)
+            : null;
         final ok = await BackgroundDownloads.enqueue(
-          kind: tag != null ? 'yt' : 'http',
+          kind: tag == null ? 'http' : (audioTag != null ? 'yt_merge' : 'yt'),
+          audioTag: audioTag,
           url: option.url,
           videoUrl: widget.url,
           tag: tag,

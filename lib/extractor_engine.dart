@@ -19,6 +19,7 @@ class MediaOption {
   final int height;
   final String? fileName; // الاسم الأصلي للملف (للملفات والبرامج)
   final Object? source; // مصدر المكتبة (يوتيوب): يُحمَّل عبر المكتبة نفسها
+  final Object? mergeAudio; // ستريم صوت يُدمج مع الفيديو (جودات عالية)
 
   const MediaOption({
     required this.title,
@@ -29,6 +30,7 @@ class MediaOption {
     this.height = 0,
     this.fileName,
     this.source,
+    this.mergeAudio,
   });
 }
 
@@ -171,19 +173,33 @@ class ExtractorEngine {
   }
 
   // ------------------------- يوتيوب -------------------------
+  static String _safeTitle(String t) {
+    var s = t
+        .replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (s.length > 70) s = s.substring(0, 70).trim();
+    return s.isEmpty ? 'Mawja' : s;
+  }
+
   static Future<ExtractResult> _youtube(String url) async {
     final yt = YoutubeExplode();
     try {
       final video = await yt.videos.get(url);
       final manifest = await yt.videos.streamsClient.getManifest(video.id);
+      final base = _safeTitle(video.title);
 
       final videos = <MediaOption>[];
       final seen = <String>{};
+
+      // 1) جودات جاهزة (صوت + صورة معاً)
       final muxed = manifest.muxed.toList()
         ..sort((a, b) =>
             b.videoResolution.height.compareTo(a.videoResolution.height));
+      final muxedHeights = <int>{};
       for (final s in muxed) {
         final h = s.videoResolution.height;
+        muxedHeights.add(h);
         if (!seen.add('${h}p')) continue;
         videos.add(MediaOption(
           title: 'فيديو MP4 — ${h}p',
@@ -192,10 +208,12 @@ class ExtractorEngine {
           url: s.url.toString(),
           ext: 'mp4',
           height: h,
+          fileName: '$base [${h}p].mp4',
           source: s,
         ));
       }
 
+      // 2) أصوات (m4a / webm)
       final audios = <MediaOption>[];
       final audioStreams = manifest.audioOnly.toList()
         ..sort((a, b) =>
@@ -210,9 +228,48 @@ class ExtractorEngine {
           type: 'audio',
           url: a.url.toString(),
           ext: ext,
+          fileName: '$base.$ext',
           source: a,
         ));
       }
+
+      // 3) جودات عالية (720p / 1080p ...): فيديو منفصل + صوت، يُدمجان تلقائياً (أندرويد)
+      if (Platform.isAndroid) {
+        final m4aAudio = audioStreams
+            .where((a) => a.container.name == 'mp4')
+            .toList();
+        if (m4aAudio.isNotEmpty) {
+          final aud = m4aAudio.first;
+          final vOnly = manifest.videoOnly
+              .where((v) => v.videoCodec.toLowerCase().startsWith('avc'))
+              .toList()
+            ..sort((a, b) {
+              final c = b.videoResolution.height
+                  .compareTo(a.videoResolution.height);
+              if (c != 0) return c;
+              return b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond);
+            });
+          for (final v in vOnly) {
+            final h = v.videoResolution.height;
+            if (muxedHeights.contains(h)) continue;
+            if (!seen.add('${h}p')) continue;
+            videos.add(MediaOption(
+              title: 'فيديو MP4 — ${h}p (جودة عالية)',
+              subtitle:
+                  '${_mb(v.size.totalBytes + aud.size.totalBytes)} • دمج الصوت تلقائياً',
+              type: 'video',
+              url: v.url.toString(),
+              ext: 'mp4',
+              height: h,
+              fileName: '$base [${h}p].mp4',
+              source: v,
+              mergeAudio: aud,
+            ));
+          }
+        }
+      }
+
+      videos.sort((a, b) => b.height.compareTo(a.height));
 
       final images = <MediaOption>[
         MediaOption(
@@ -221,6 +278,7 @@ class ExtractorEngine {
           type: 'image',
           url: video.thumbnails.highResUrl,
           ext: 'jpg',
+          fileName: '$base.jpg',
         ),
       ];
 

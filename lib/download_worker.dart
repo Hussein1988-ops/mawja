@@ -72,7 +72,51 @@ class DownloadWorker {
       await _ch.invokeMethod(
           'progress', {'id': id, 'pct': -1, 'text': 'جاري التحضير...'});
 
-      if (job['kind'] == 'yt') {
+      if (job['kind'] == 'yt_merge') {
+        // جودة عالية: فيديو + صوت منفصلان ثم دمج بدون إعادة ترميز
+        final vPath = '$path.v.part';
+        final aPath = '$path.a.part';
+        try {
+          void forward(int base, int span, String label, int r, int t) {
+            final finished = t > 0 && r >= t;
+            if (sw.elapsedMilliseconds < 700 && !finished) return;
+            sw.reset();
+            sw.start();
+            final pct = t > 0 ? base + (r * span ~/ t) : -1;
+            _ch.invokeMethod('progress', {
+              'id': id,
+              'pct': pct,
+              'text': '$label ${_mb(r)} / ${_mb(t)}',
+            });
+          }
+
+          await ExtractorEngine.downloadYoutubeByTag(
+            job['videoUrl'] as String,
+            job['tag'] as int,
+            vPath,
+            onProgress: (r, t) => forward(0, 85, 'الفيديو', r, t),
+            isCancelled: () => _cancelled.contains(id),
+          );
+          await ExtractorEngine.downloadYoutubeByTag(
+            job['videoUrl'] as String,
+            job['audioTag'] as int,
+            aPath,
+            onProgress: (r, t) => forward(85, 12, 'الصوت', r, t),
+            isCancelled: () => _cancelled.contains(id),
+          );
+          await _ch.invokeMethod('progress', {
+            'id': id,
+            'pct': 98,
+            'text': 'جاري دمج الصوت والفيديو...',
+          });
+          final ok = await _ch.invokeMethod<bool>(
+              'mux', {'video': vPath, 'audio': aPath, 'out': path});
+          if (ok != true) throw Exception('فشل دمج الصوت والفيديو');
+        } finally {
+          await _deleteQuiet(vPath);
+          await _deleteQuiet(aPath);
+        }
+      } else if (job['kind'] == 'yt') {
         await ExtractorEngine.downloadYoutubeByTag(
           job['videoUrl'] as String,
           job['tag'] as int,

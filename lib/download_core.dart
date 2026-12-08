@@ -87,7 +87,7 @@ class BackgroundDownloads {
 
   /// يرسل مهمة التحميل لخدمة الأندرويد (تكمل حتى لو أُغلقت اللوحة)
   static Future<bool> enqueue({
-    required String kind, // yt | http
+    required String kind, // yt | yt_merge | http
     required String url,
     required String path,
     required String name,
@@ -95,6 +95,7 @@ class BackgroundDownloads {
     required String title,
     String? videoUrl,
     int? tag,
+    int? audioTag,
   }) async {
     final job = jsonEncode({
       'id': ++_counter,
@@ -102,6 +103,7 @@ class BackgroundDownloads {
       'url': url,
       'videoUrl': videoUrl,
       'tag': tag,
+      'audioTag': audioTag,
       'path': path,
       'name': name,
       'type': type,
