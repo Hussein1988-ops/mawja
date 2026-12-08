@@ -22,12 +22,20 @@ object DownloadBridge {
                                 .setAction(DownloadService.ACTION_ENQUEUE)
                                 .putExtra(DownloadService.EXTRA_JOB, json)
                             try {
-                                if (Build.VERSION.SDK_INT >= 26) {
+                                val started = if (Build.VERSION.SDK_INT >= 26) {
                                     app.startForegroundService(i)
                                 } else {
                                     app.startService(i)
                                 }
-                                result.success(true)
+                                if (started == null) {
+                                    result.error(
+                                        "no_service",
+                                        "خدمة التحميل غير مسجلة في AndroidManifest",
+                                        null
+                                    )
+                                } else {
+                                    result.success(true)
+                                }
                             } catch (e: Exception) {
                                 result.error("start_failed", e.message, null)
                             }
