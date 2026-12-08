@@ -1,6 +1,6 @@
 {
-  "version": "1.0.2",
-  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.2/mawja-v1.0.2.apk",
-  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.2/Mawja-Windows-v1.0.2.zip",
-  "notes": "واجهة جديدة بحركات وأنميشن، أيقونة جديدة، وتحميل الملفات والبرامج على ويندوز."
+  "version": "1.0.5",
+  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.5/mawja-v1.0.5.apk",
+  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.5/Mawja-Windows-v1.0.5.zip",
+  "notes": "تحميل كامل بالخلفية مع إشعار تقدم وزر إلغاء، ولوحة مشاركة سريعة فوق أي تطبيق."
 }
