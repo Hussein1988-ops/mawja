@@ -1,8 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:dio/dio.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:path_provider/path_provider.dart';
+import 'download_core.dart';
 import 'extractor_engine.dart';
 import 'ui_kit.dart';
 
@@ -14,6 +13,7 @@ class DownloadOption {
   final String ext;
   final String? fileName;
   final IconData icon;
+  final Object? source; // مصدر المكتبة (يوتيوب)
 
   DownloadOption({
     required this.title,
@@ -23,6 +23,7 @@ class DownloadOption {
     required this.ext,
     required this.icon,
     this.fileName,
+    this.source,
   });
 }
 
@@ -30,11 +31,13 @@ class DownloadOptionsSheet extends StatefulWidget {
   final String url;
   final Function(String title, String type, String quality, String savedPath)
       onDownloadStarted;
+  final bool compact; // لوحة مختصرة (تستخدم عند المشاركة من تطبيق آخر)
 
   const DownloadOptionsSheet({
     super.key,
     required this.url,
     required this.onDownloadStarted,
+    this.compact = false,
   });
 
   @override
@@ -45,11 +48,8 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   String _selectedCategory = 'video';
   bool _loading = true;
   String _error = '';
-  bool _isDownloading = false;
-  double _progress = 0.0;
+  bool _starting = false; // جاري تجهيز التحميل (لحظات فقط)
   String _statusText = '';
-  CancelToken? _token;
-  final Stopwatch _sw = Stopwatch()..start();
 
   final Map<String, List<DownloadOption>> _options = {
     'video': <DownloadOption>[],
@@ -63,14 +63,6 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
     super.initState();
     _fetchOptions();
   }
-
-  @override
-  void dispose() {
-    _token?.cancel();
-    super.dispose();
-  }
-
-  String _mb(int bytes) => '${(bytes / 1048576).toStringAsFixed(1)} MB';
 
   IconData _iconForHeight(int h) {
     if (h >= 1080) return LucideIcons.tv;
@@ -97,6 +89,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       url: m.url,
       ext: m.ext,
       fileName: m.fileName,
+      source: m.source,
       icon: icon,
     );
   }
@@ -134,142 +127,59 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
     }
   }
 
-  Future<String> _getDownloadDirectory() async {
-    if (Platform.isAndroid) {
-      try {
-        final dir = Directory('/storage/emulated/0/Download/Mawja');
-        if (!await dir.exists()) {
-          await dir.create(recursive: true);
-        }
-        // اختبار الكتابة (أندرويد 11+ قد يمنعها)
-        final test = File('${dir.path}/.test');
-        await test.writeAsString('1');
-        await test.delete();
-        return dir.path;
-      } catch (_) {
-        final ext = await getExternalStorageDirectory();
-        if (ext != null) return ext.path;
-      }
-    } else {
-      // ويندوز / لينكس / ماك: مجلد التنزيلات داخل مجلد Mawja
-      try {
-        final dl = await getDownloadsDirectory();
-        if (dl != null) {
-          final dir = Directory('${dl.path}${Platform.pathSeparator}Mawja');
-          if (!await dir.exists()) {
-            await dir.create(recursive: true);
-          }
-          return dir.path;
-        }
-      } catch (_) {}
-    }
-    final dir = await getApplicationDocumentsDirectory();
-    return dir.path;
-  }
-
-  /// يمنع استبدال ملف موجود: يضيف _1 _2 ... للاسم
-  String _uniquePath(String folder, String name) {
-    final sep = Platform.pathSeparator;
-    final first = '$folder$sep$name';
-    if (!File(first).existsSync()) return first;
-    final dot = name.lastIndexOf('.');
-    final base = dot > 0 ? name.substring(0, dot) : name;
-    final ext = dot > 0 ? name.substring(dot) : '';
-    var i = 1;
-    while (File('$folder$sep${base}_$i$ext').existsSync()) {
-      i++;
-    }
-    return '$folder$sep${base}_$i$ext';
-  }
-
-  Future<void> _deletePartial(String? path) async {
-    if (path == null) return;
-    try {
-      final f = File(path);
-      if (await f.exists()) await f.delete();
-    } catch (_) {}
-  }
-
+  /// يجهّز مسار الحفظ ثم يبدأ التحميل بالخلفية ويغلق اللوحة فوراً
   Future<void> _startDownload(DownloadOption option) async {
-    final token = CancelToken();
-    String? filePath;
     setState(() {
-      _isDownloading = true;
-      _progress = 0.0;
-      _statusText = 'جاري التحضير...';
-      _token = token;
+      _starting = true;
+      _statusText = '';
     });
 
     try {
-      final folderPath = await _getDownloadDirectory();
-      String name;
-      if (option.fileName != null && option.fileName!.isNotEmpty) {
-        name = option.fileName!.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      } else {
-        name =
-            'Mawja_${option.type}_${DateTime.now().millisecondsSinceEpoch}.${option.ext}';
-      }
-      final target = _uniquePath(folderPath, name);
-      filePath = target;
+      final folder = await getDownloadDirectory();
+      final String name =
+          (option.fileName != null && option.fileName!.isNotEmpty)
+              ? sanitizeName(option.fileName!)
+              : 'Mawja_${option.type}_${DateTime.now().millisecondsSinceEpoch}.${option.ext}';
+      final target = uniquePath(folder, name);
       final savedName = target.split(Platform.pathSeparator).last;
 
-      await Dio().download(
-        option.url,
-        target,
-        cancelToken: token,
-        options: Options(
-          headers: {
-            'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          },
-        ),
-        onReceiveProgress: (received, total) {
-          if (!mounted) return;
-          if (_sw.elapsedMilliseconds < 120) return;
-          _sw.reset();
-          _sw.start();
-          setState(() {
-            if (total > 0) {
-              _progress = received / total;
-              _statusText =
-                  '${(_progress * 100).toStringAsFixed(0)}%  •  ${_mb(received)} / ${_mb(total)}';
-            } else {
-              _statusText = 'تم تحميل ${_mb(received)}';
-            }
-          });
-        },
-      );
-
-      final size = await File(target).length();
-      if ((option.type == 'video' || option.type == 'audio') && size < 5000) {
-        await _deletePartial(target);
-        if (!mounted) return;
-        setState(() {
-          _isDownloading = false;
-          _statusText =
-              'الملف المستلم غير صالح (حجمه صغير جداً). جرّب جودة أخرى.';
-        });
-        return;
+      if (BackgroundDownloads.supported) {
+        // أندرويد: خدمة بالخلفية + إشعار تقدم (تكمل حتى لو أُغلقت اللوحة)
+        final int? tag =
+            option.source != null ? ExtractorEngine.streamTag(option.source!) : null;
+        final ok = await BackgroundDownloads.enqueue(
+          kind: tag != null ? 'yt' : 'http',
+          url: option.url,
+          videoUrl: widget.url,
+          tag: tag,
+          path: target,
+          name: savedName,
+          type: option.type,
+          title: option.title,
+        );
+        if (!ok) throw Exception('تعذر تشغيل خدمة التحميل');
+        widget.onDownloadStarted(
+            savedName, option.type, '${option.title} • بالخلفية', target);
+      } else {
+        // ويندوز: يكمل داخل التطبيق ويظهر تقدمه في الصفحة الرئيسية
+        InAppDownloads.start(
+          title: option.title,
+          type: option.type,
+          url: option.url,
+          path: target,
+          savedName: savedName,
+          source: option.source,
+          onDone: widget.onDownloadStarted,
+        );
       }
 
       if (!mounted) return;
-      widget.onDownloadStarted(savedName, option.type, option.title, target);
       Navigator.pop(context);
-    } on DioException catch (e) {
-      await _deletePartial(filePath);
-      if (!mounted) return;
-      setState(() {
-        _isDownloading = false;
-        _statusText = CancelToken.isCancel(e)
-            ? 'تم إلغاء التحميل.'
-            : 'فشل التحميل؛ جرّب خياراً آخر أو أعد المحاولة.';
-      });
     } catch (e) {
-      await _deletePartial(filePath);
       if (!mounted) return;
       setState(() {
-        _isDownloading = false;
-        _statusText = 'فشل التحميل؛ جرّب خياراً آخر أو أعد المحاولة.';
+        _starting = false;
+        _statusText = 'تعذر بدء التحميل (${describeError(e)}).';
       });
     }
   }
@@ -277,7 +187,8 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   @override
   Widget build(BuildContext context) {
     final currentList = _options[_selectedCategory] ?? <DownloadOption>[];
-    final maxH = MediaQuery.of(context).size.height * 0.88;
+    final maxH =
+        MediaQuery.of(context).size.height * (widget.compact ? 0.62 : 0.88);
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -312,13 +223,16 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                   color: Colors.white,
                 ),
               ),
-              const SizedBox(height: 6),
-              Text(
-                widget.url,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: Color(0xFF00D2FF)),
-              ),
+              if (!widget.compact) ...[
+                const SizedBox(height: 6),
+                Text(
+                  widget.url,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style:
+                      const TextStyle(fontSize: 12, color: Color(0xFF00D2FF)),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -358,45 +272,13 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                         style: TextStyle(color: Color(0xFF00D2FF))),
                   ),
                 ),
-              ] else if (_isDownloading) ...[
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0B0F19),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white10),
-                  ),
-                  child: Column(
-                    children: [
-                      TweenAnimationBuilder<double>(
-                        tween: Tween<double>(begin: 0, end: _progress),
-                        duration: const Duration(milliseconds: 250),
-                        builder: (context, v, _) => ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: LinearProgressIndicator(
-                            value: _progress > 0 ? v : null,
-                            minHeight: 8,
-                            backgroundColor: Colors.white12,
-                            color: const Color(0xFF00D2FF),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        _statusText,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            fontSize: 13, color: Color(0xFF00D2FF)),
-                      ),
-                      const SizedBox(height: 6),
-                      TextButton.icon(
-                        onPressed: () => _token?.cancel(),
-                        icon: const Icon(Icons.close_rounded,
-                            size: 18, color: Colors.redAccent),
-                        label: const Text('إلغاء',
-                            style: TextStyle(color: Colors.redAccent)),
-                      ),
-                    ],
+              ] else if (_starting) ...[
+                const Center(child: MawjaLogo(size: 48)),
+                const SizedBox(height: 10),
+                const Center(
+                  child: Text(
+                    'جاري بدء التحميل بالخلفية...',
+                    style: TextStyle(fontSize: 13, color: Color(0xFF00D2FF)),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -481,9 +363,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
 
     return Expanded(
       child: GestureDetector(
-        onTap: _isDownloading
-            ? null
-            : () => setState(() => _selectedCategory = key),
+        onTap: _starting ? null : () => setState(() => _selectedCategory = key),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOut,
