@@ -11,11 +11,28 @@ import 'package:open_filex/open_filex.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'download_sheet.dart';
+import 'share_app.dart';
+import 'download_core.dart';
+import 'download_worker.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'splash_screen.dart';
 import 'ui_kit.dart';
 
 void main() {
   runApp(const MawjaApp());
+}
+
+/// نقطة دخول لوحة المشاركة السريعة (تُستدعى من ShareActivity في الأندرويد)
+@pragma('vm:entry-point')
+void shareMain() {
+  runApp(const ShareApp());
+}
+
+/// نقطة دخول خدمة التحميل بالخلفية (تُستدعى من DownloadService في الأندرويد)
+@pragma('vm:entry-point')
+void downloadMain() {
+  WidgetsFlutterBinding.ensureInitialized();
+  DownloadWorker.start();
 }
 
 class MawjaApp extends StatelessWidget {
@@ -81,6 +98,16 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     _loadAppVersion();
     _initSharingListener();
+    _askNotificationPermission();
+  }
+
+  /// إذن الإشعارات (أندرويد 13+) لإظهار تقدم التحميل بالخلفية
+  Future<void> _askNotificationPermission() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final st = await Permission.notification.status;
+      if (st.isDenied) await Permission.notification.request();
+    } catch (_) {}
   }
 
   Future<void> _loadAppVersion() async {
@@ -142,7 +169,9 @@ class _HomeScreenState extends State<HomeScreen> {
               'path': savedPath,
             });
           });
-          _showSnackBar('✅ تم الحفظ في: ${File(savedPath).parent.path}');
+          _showSnackBar(Platform.isAndroid
+              ? '⬇️ بدأ التحميل بالخلفية — تابعه من الإشعارات'
+              : '✅ تم الحفظ في: ${File(savedPath).parent.path}');
         },
       ),
     );
@@ -597,6 +626,86 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// تحميلات ويندوز الجارية (تكمل حتى لو أُغلقت اللوحة)
+  Widget _buildActiveDownloads() {
+    return ValueListenableBuilder<List<ActiveDownload>>(
+      valueListenable: InAppDownloads.active,
+      builder: (context, list, _) {
+        if (list.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 200),
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: list.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (context, i) {
+                final d = list[i];
+                final bool failed = d.error != null;
+                return Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: kCard,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: failed
+                          ? Colors.redAccent
+                          : const Color.fromRGBO(0, 210, 255, 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              d.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                            const SizedBox(height: 6),
+                            if (failed)
+                              Text('فشل: ${d.error}',
+                                  style: const TextStyle(
+                                      fontSize: 12, color: Colors.redAccent))
+                            else ...[
+                              LinearProgressIndicator(
+                                value: d.progress > 0 ? d.progress : null,
+                                minHeight: 6,
+                                backgroundColor: Colors.white12,
+                                color: kCyan,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(d.text,
+                                  style: const TextStyle(
+                                      fontSize: 11, color: Colors.white60)),
+                            ],
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: failed ? 'إخفاء' : 'إلغاء',
+                        icon: const Icon(Icons.close_rounded,
+                            color: Colors.white54),
+                        onPressed: () => failed
+                            ? InAppDownloads.dismiss(d)
+                            : InAppDownloads.cancel(d),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildFooter() {
     return FadeSlideIn(
       index: 3,
@@ -711,16 +820,21 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           _chip('يوتيوب', LucideIcons.video, 0),
                           _chip('فيسبوك', LucideIcons.video, 1),
-                          _chip('صوت', LucideIcons.music, 2),
-                          _chip('صور', LucideIcons.image, 3),
+                          _chip('تيك توك', LucideIcons.video, 2),
+                          _chip('X / تويتر', LucideIcons.video, 3),
+                          _chip('فيميو', LucideIcons.video, 4),
+                          _chip('تيليجرام', LucideIcons.video, 5),
+                          _chip('صوت', LucideIcons.music, 6),
+                          _chip('صور', LucideIcons.image, 7),
                           _chip('ملفات وبرامج',
-                              Icons.insert_drive_file_rounded, 4),
+                              Icons.insert_drive_file_rounded, 8),
                         ],
                       ),
                     ),
                     const SizedBox(height: 14),
                     _buildInput(),
                     const SizedBox(height: 14),
+                    _buildActiveDownloads(),
                     Expanded(
                       child: AnimatedSwitcher(
                         duration: const Duration(milliseconds: 300),
