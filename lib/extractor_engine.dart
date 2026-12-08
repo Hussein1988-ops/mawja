@@ -1,16 +1,24 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
-/// خيار تحميل واحد (فيديو / صوت / صورة)
+/// يُرمى عندما يلغي المستخدم التحميل
+class DownloadCancelled implements Exception {
+  const DownloadCancelled();
+}
+
+/// خيار تحميل واحد (فيديو / صوت / صورة / ملف)
 class MediaOption {
   final String title;
   final String subtitle;
-  final String type; // video | audio | image
+  final String type; // video | audio | image | file
   final String url;
   final String ext;
   final int height;
   final String? fileName; // الاسم الأصلي للملف (للملفات والبرامج)
+  final Object? source; // مصدر المكتبة (يوتيوب): يُحمَّل عبر المكتبة نفسها
 
   const MediaOption({
     required this.title,
@@ -20,6 +28,7 @@ class MediaOption {
     required this.ext,
     this.height = 0,
     this.fileName,
+    this.source,
   });
 }
 
@@ -42,31 +51,203 @@ class ExtractResult {
       videos.isEmpty && audios.isEmpty && images.isEmpty && files.isEmpty;
 }
 
+class _PageInfo {
+  final String? title;
+  final String? thumb;
+  final List<String> videos;
+  _PageInfo(this.title, this.thumb, this.videos);
+}
+
 /// المحرّك الداخلي: يحلّ مكان السيرفر، يشتغل داخل التطبيق نفسه
 class ExtractorEngine {
+  static const _desktopUA =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  static const _botUA = 'facebookexternalhit/1.1';
+
   static Future<ExtractResult> extract(String url) async {
     final clean = url.trim();
     final lower = clean.toLowerCase();
 
+    // 1) يوتيوب (مكتبة youtube_explode_dart)
     if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
       return _youtube(clean);
     }
+
+    // 2) رابط ملف مباشر بامتداد معروف
     final direct = _direct(clean);
     if (direct != null) return direct;
 
-    // روابط التحميل المباشر التي ليس لها امتداد واضح (نفحص نوع الملف أولاً)
-    final isFacebook = lower.contains('facebook.com') ||
-        lower.contains('fb.watch') ||
-        lower.contains('fb.com');
-    if (!isFacebook) {
+    // 3) مواقع لها مزوّد خاص (تيك توك، X، فيميو، تيليجرام)
+    final site = await _siteProvider(clean, lower);
+    if (site != null && !site.isEmpty) return site;
+
+    // 4) رابط مباشر بدون امتداد (نفحص نوع الملف)
+    if (!_isFacebook(lower)) {
       final probed = await _probe(clean);
       if (probed != null) return probed;
     }
 
-    return _webPage(clean); // فيسبوك + أي صفحة فيها og:video
+    // 5) فيسبوك وأي صفحة ويب فيها فيديو
+    return _webPage(clean);
   }
 
-  // ------------------------- أدوات الأسماء -------------------------
+  static bool _isFacebook(String lower) =>
+      lower.contains('facebook.com') ||
+      lower.contains('fb.watch') ||
+      lower.contains('fb.com');
+
+  static String _mb(int bytes) => '${(bytes / 1048576).toStringAsFixed(1)} MB';
+
+  // ------------------------- تحميل عبر مكتبة يوتيوب -------------------------
+  /// تحميل ستريم يوتيوب بالمكتبة نفسها (تقسيم تلقائي وترويسات صحيحة)
+  static Future<void> downloadFromSource(
+    Object source,
+    String path, {
+    required void Function(int received, int total) onProgress,
+    required bool Function() isCancelled,
+  }) async {
+    if (source is! StreamInfo) {
+      throw Exception('unsupported source');
+    }
+    final yt = YoutubeExplode();
+    IOSink? sink;
+    try {
+      sink = File(path).openWrite();
+      final total = source.size.totalBytes;
+      var received = 0;
+      await for (final chunk in yt.videos.streamsClient.get(source)) {
+        if (isCancelled()) throw const DownloadCancelled();
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress(received, total);
+      }
+      await sink.flush();
+    } finally {
+      await sink?.close();
+      yt.close();
+    }
+  }
+
+  /// رقم الستريم (tag) لمصدر يوتيوب - يُستخدم لإعادة اختياره داخل خدمة الخلفية
+  static int? streamTag(Object source) =>
+      source is StreamInfo ? source.tag : null;
+
+  /// تحميل ستريم يوتيوب بالرقم (tag) من رابط الفيديو (يعمل داخل خدمة الخلفية)
+  static Future<void> downloadYoutubeByTag(
+    String videoUrl,
+    int tag,
+    String path, {
+    required void Function(int received, int total) onProgress,
+    required bool Function() isCancelled,
+  }) async {
+    final yt = YoutubeExplode();
+    IOSink? sink;
+    try {
+      final manifest =
+          await yt.videos.streamsClient.getManifest(VideoId(videoUrl));
+      StreamInfo? info;
+      for (final s in manifest.streams) {
+        if (s.tag == tag) {
+          info = s;
+          break;
+        }
+      }
+      if (info == null) throw Exception('الجودة غير متاحة الآن');
+      sink = File(path).openWrite();
+      final total = info.size.totalBytes;
+      var received = 0;
+      await for (final chunk in yt.videos.streamsClient.get(info)) {
+        if (isCancelled()) throw const DownloadCancelled();
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress(received, total);
+      }
+      await sink.flush();
+    } finally {
+      await sink?.close();
+      yt.close();
+    }
+  }
+
+  // ------------------------- يوتيوب -------------------------
+  static Future<ExtractResult> _youtube(String url) async {
+    final yt = YoutubeExplode();
+    try {
+      final video = await yt.videos.get(url);
+      final manifest = await yt.videos.streamsClient.getManifest(video.id);
+
+      final videos = <MediaOption>[];
+      final seen = <String>{};
+      final muxed = manifest.muxed.toList()
+        ..sort((a, b) =>
+            b.videoResolution.height.compareTo(a.videoResolution.height));
+      for (final s in muxed) {
+        final h = s.videoResolution.height;
+        if (!seen.add('${h}p')) continue;
+        videos.add(MediaOption(
+          title: 'فيديو MP4 — ${h}p',
+          subtitle: '${_mb(s.size.totalBytes)} • صوت وصورة',
+          type: 'video',
+          url: s.url.toString(),
+          ext: 'mp4',
+          height: h,
+          source: s,
+        ));
+      }
+
+      final audios = <MediaOption>[];
+      final audioStreams = manifest.audioOnly.toList()
+        ..sort((a, b) =>
+            b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
+      final seenAudio = <String>{};
+      for (final a in audioStreams) {
+        final ext = a.container.name == 'mp4' ? 'm4a' : a.container.name;
+        if (!seenAudio.add(ext)) continue;
+        audios.add(MediaOption(
+          title: 'صوت فقط ($ext) — ${a.bitrate.kiloBitsPerSecond.round()} kbps',
+          subtitle: _mb(a.size.totalBytes),
+          type: 'audio',
+          url: a.url.toString(),
+          ext: ext,
+          source: a,
+        ));
+      }
+
+      final images = <MediaOption>[
+        MediaOption(
+          title: 'تحميل الصورة المصغرة (Original)',
+          subtitle: 'حفظ مباشر إلى مجلد التحميلات',
+          type: 'image',
+          url: video.thumbnails.highResUrl,
+          ext: 'jpg',
+        ),
+      ];
+
+      return ExtractResult(
+        title: video.title,
+        videos: videos,
+        audios: audios,
+        images: images,
+      );
+    } finally {
+      yt.close();
+    }
+  }
+
+  // ------------------------- أدوات عامة -------------------------
+  static Future<dynamic> _getJson(String url,
+      {Map<String, String>? headers}) async {
+    final res = await http.get(Uri.parse(url), headers: {
+      'User-Agent': _desktopUA,
+      ...?headers,
+    }).timeout(const Duration(seconds: 25));
+    if (res.statusCode != 200) throw Exception('status ${res.statusCode}');
+    return jsonDecode(utf8.decode(res.bodyBytes));
+  }
+
+  static Map? _asMap(dynamic v) => v is Map ? v : null;
+
   static String _safeDecode(String s) {
     try {
       return Uri.decodeComponent(s);
@@ -94,6 +275,254 @@ class ExtractorEngine {
   static String _fileKind(String ext) {
     const programs = ['exe', 'msi', 'apk', 'dmg', 'deb', 'appimage'];
     return programs.contains(ext) ? 'برنامج' : 'ملف';
+  }
+
+  static String _videoExtFromUrl(String url) {
+    final e = _extOf(Uri.tryParse(url)?.path ?? '');
+    const ok = ['mp4', 'webm', 'mkv', 'mov', 'm4v'];
+    return ok.contains(e) ? e : 'mp4';
+  }
+
+  // ------------------------- مزوّدو المواقع -------------------------
+  static Future<ExtractResult?> _siteProvider(String url, String lower) async {
+    try {
+      if (lower.contains('tiktok.com')) return await _tiktok(url);
+      if (RegExp(r'https?://(www\.|mobile\.)?(twitter|x)\.com/')
+          .hasMatch(lower)) {
+        return await _twitter(url);
+      }
+      if (lower.contains('vimeo.com/')) return await _vimeo(url);
+      if (lower.contains('t.me/')) return await _telegram(url);
+    } catch (_) {}
+    return null;
+  }
+
+  // ---- تيك توك (عبر خدمة tikwm العامة) ----
+  static Future<ExtractResult?> _tiktok(String url) async {
+    final j = await _getJson(
+        'https://www.tikwm.com/api/?hd=1&url=${Uri.encodeComponent(url)}');
+    final root = _asMap(j);
+    final d = _asMap(root?['data']);
+    if (root == null || d == null || root['code'] != 0) return null;
+
+    String? abs(dynamic v) {
+      if (v is! String || v.isEmpty) return null;
+      return v.startsWith('/') ? 'https://www.tikwm.com$v' : v;
+    }
+
+    int? sz(dynamic v) => v is num ? v.toInt() : null;
+    String sub(int? s) =>
+        (s != null && s > 0) ? '${_mb(s)} • صوت وصورة' : 'صوت وصورة';
+
+    final hd = abs(d['hdplay']);
+    final sd = abs(d['play']);
+    final music = abs(d['music']);
+    final cover = abs(d['cover']);
+
+    final videos = <MediaOption>[];
+    if (hd != null) {
+      videos.add(MediaOption(
+        title: 'فيديو تيك توك — HD (بدون علامة مائية)',
+        subtitle: sub(sz(d['hd_size'])),
+        type: 'video',
+        url: hd,
+        ext: 'mp4',
+        height: 720,
+      ));
+    }
+    if (sd != null) {
+      videos.add(MediaOption(
+        title: 'فيديو تيك توك — عادي (بدون علامة مائية)',
+        subtitle: sub(sz(d['size'])),
+        type: 'video',
+        url: sd,
+        ext: 'mp4',
+        height: 480,
+      ));
+    }
+    final audios = <MediaOption>[];
+    if (music != null) {
+      audios.add(MediaOption(
+        title: 'صوت تيك توك (mp3)',
+        subtitle: 'الموسيقى / الصوت الأصلي',
+        type: 'audio',
+        url: music,
+        ext: 'mp3',
+      ));
+    }
+    final images = <MediaOption>[];
+    if (cover != null) {
+      images.add(MediaOption(
+        title: 'تحميل الصورة (Original)',
+        subtitle: 'صورة الغلاف',
+        type: 'image',
+        url: cover,
+        ext: 'jpg',
+      ));
+    }
+    return ExtractResult(
+      title: d['title']?.toString(),
+      videos: videos,
+      audios: audios,
+      images: images,
+    );
+  }
+
+  // ---- X / تويتر (عبر خدمة fxtwitter العامة) ----
+  static Future<ExtractResult?> _twitter(String url) async {
+    final m = RegExp(r'(?:twitter|x)\.com/([^/]+)/status/(\d+)').firstMatch(url);
+    if (m == null) return null;
+    final j = await _getJson(
+        'https://api.fxtwitter.com/${m.group(1)}/status/${m.group(2)}');
+    final tweet = _asMap(_asMap(j)?['tweet']);
+    final media = _asMap(tweet?['media']);
+    if (tweet == null || media == null) return null;
+
+    final videos = <MediaOption>[];
+    final vlist = media['videos'];
+    if (vlist is List) {
+      var i = 0;
+      for (final v in vlist) {
+        final vm = _asMap(v);
+        final u = vm?['url'];
+        if (vm == null || u is! String) continue;
+        i++;
+        final h = (vm['height'] is num) ? (vm['height'] as num).toInt() : 0;
+        final label = h > 0 ? '${h}p' : 'أفضل جودة';
+        videos.add(MediaOption(
+          title: vlist.length > 1 ? 'فيديو X ($i) — $label' : 'فيديو X — $label',
+          subtitle: 'صوت وصورة',
+          type: 'video',
+          url: u,
+          ext: 'mp4',
+          height: h,
+        ));
+      }
+    }
+    final images = <MediaOption>[];
+    final plist = media['photos'];
+    if (plist is List) {
+      var i = 0;
+      for (final p in plist) {
+        final pm = _asMap(p);
+        final u = pm?['url'];
+        if (u is! String) continue;
+        i++;
+        images.add(MediaOption(
+          title: 'صورة التغريدة ($i)',
+          subtitle: 'جودة أصلية',
+          type: 'image',
+          url: u,
+          ext: 'jpg',
+        ));
+      }
+    }
+    if (videos.isEmpty && images.isEmpty) return null;
+    final text = tweet['text']?.toString() ?? '';
+    return ExtractResult(
+      title: text.length > 60 ? text.substring(0, 60) : text,
+      videos: videos,
+      images: images,
+    );
+  }
+
+  // ---- فيميو (ملف الإعدادات الرسمي للمشغّل) ----
+  static Future<ExtractResult?> _vimeo(String url) async {
+    final m = RegExp(r'vimeo\.com/(?:.*/)?(\d+)').firstMatch(url);
+    if (m == null) return null;
+    final j = await _getJson(
+      'https://player.vimeo.com/video/${m.group(1)}/config',
+      headers: {'Referer': 'https://vimeo.com/'},
+    );
+    final root = _asMap(j);
+    final files = _asMap(_asMap(root?['request'])?['files']);
+    final prog = files?['progressive'];
+    if (prog is! List || prog.isEmpty) return null;
+
+    final items = <Map>[];
+    for (final p in prog) {
+      final pm = _asMap(p);
+      if (pm != null && pm['url'] is String) items.add(pm);
+    }
+    items.sort((a, b) {
+      final ha = (a['height'] is num) ? (a['height'] as num).toInt() : 0;
+      final hb = (b['height'] is num) ? (b['height'] as num).toInt() : 0;
+      return hb.compareTo(ha);
+    });
+
+    final videos = <MediaOption>[];
+    final seen = <String>{};
+    for (final it in items) {
+      final h = (it['height'] is num) ? (it['height'] as num).toInt() : 0;
+      final q = (it['quality'] ?? '${h}p').toString();
+      if (!seen.add(q)) continue;
+      videos.add(MediaOption(
+        title: 'فيديو MP4 — $q',
+        subtitle: 'صوت وصورة',
+        type: 'video',
+        url: it['url'] as String,
+        ext: 'mp4',
+        height: h,
+      ));
+    }
+    if (videos.isEmpty) return null;
+
+    final vid = _asMap(root?['video']);
+    final thumbs = _asMap(vid?['thumbs']);
+    final thumb = thumbs?['base']?.toString();
+    final images = <MediaOption>[];
+    if (thumb != null && thumb.startsWith('http')) {
+      images.add(MediaOption(
+        title: 'تحميل الصورة (Original)',
+        subtitle: 'صورة الغلاف',
+        type: 'image',
+        url: thumb,
+        ext: 'jpg',
+      ));
+    }
+    return ExtractResult(
+      title: vid?['title']?.toString(),
+      videos: videos,
+      images: images,
+    );
+  }
+
+  // ---- تيليجرام (منشورات القنوات العامة) ----
+  static Future<ExtractResult?> _telegram(String url) async {
+    final base = url.split('?').first;
+    final res = await http.get(
+      Uri.parse('$base?embed=1&mode=tme'),
+      headers: {'User-Agent': _desktopUA},
+    ).timeout(const Duration(seconds: 25));
+    if (res.statusCode != 200) return null;
+    final body = utf8.decode(res.bodyBytes, allowMalformed: true);
+
+    final vm = RegExp(r'<video[^>]+src="([^"]+)"').firstMatch(body);
+    final im = RegExp(r"background-image:url\('([^']+)'\)").firstMatch(body);
+
+    final videos = <MediaOption>[];
+    if (vm != null) {
+      videos.add(MediaOption(
+        title: 'فيديو تيليجرام',
+        subtitle: 'صوت وصورة',
+        type: 'video',
+        url: vm.group(1)!.replaceAll('&amp;', '&'),
+        ext: 'mp4',
+        height: 480,
+      ));
+    }
+    final images = <MediaOption>[];
+    if (im != null) {
+      images.add(MediaOption(
+        title: 'تحميل الصورة (Original)',
+        subtitle: 'صورة المنشور',
+        type: 'image',
+        url: im.group(1)!.replaceAll('&amp;', '&'),
+        ext: 'jpg',
+      ));
+    }
+    if (videos.isEmpty && images.isEmpty) return null;
+    return ExtractResult(videos: videos, images: images);
   }
 
   // ------------------------- فحص رابط مباشر بدون امتداد (HEAD) -------------------------
@@ -169,71 +598,6 @@ class ExtractorEngine {
     }
   }
 
-  static String _mb(int bytes) =>
-      '${(bytes / 1048576).toStringAsFixed(1)} MB';
-
-  // ------------------------- يوتيوب (بمكتبة youtube_explode_dart) -------------------------
-  static Future<ExtractResult> _youtube(String url) async {
-    final yt = YoutubeExplode();
-    try {
-      final video = await yt.videos.get(url);
-      final manifest = await yt.videos.streamsClient.getManifest(video.id);
-
-      final videos = <MediaOption>[];
-      final seen = <String>{};
-      final muxed = manifest.muxed.toList()
-        ..sort((a, b) =>
-            b.videoResolution.height.compareTo(a.videoResolution.height));
-      for (final s in muxed) {
-        final h = s.videoResolution.height;
-        if (!seen.add('${h}p')) continue;
-        videos.add(MediaOption(
-          title: 'فيديو MP4 — ${h}p',
-          subtitle: '${_mb(s.size.totalBytes)} • صوت وصورة',
-          type: 'video',
-          url: s.url.toString(),
-          ext: 'mp4',
-          height: h,
-        ));
-      }
-
-      final audios = <MediaOption>[];
-      final audioStreams = manifest.audioOnly.toList()
-        ..sort((a, b) => b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
-      final seenAudio = <String>{};
-      for (final a in audioStreams) {
-        final ext = a.container.name == 'mp4' ? 'm4a' : a.container.name;
-        if (!seenAudio.add(ext)) continue;
-        audios.add(MediaOption(
-          title: 'صوت فقط ($ext) — ${a.bitrate.kiloBitsPerSecond.round()} kbps',
-          subtitle: _mb(a.size.totalBytes),
-          type: 'audio',
-          url: a.url.toString(),
-          ext: ext,
-        ));
-      }
-
-      final images = <MediaOption>[
-        MediaOption(
-          title: 'تحميل الصورة المصغرة (Original)',
-          subtitle: 'حفظ مباشر إلى مجلد التحميلات',
-          type: 'image',
-          url: video.thumbnails.highResUrl,
-          ext: 'jpg',
-        ),
-      ];
-
-      return ExtractResult(
-        title: video.title,
-        videos: videos,
-        audios: audios,
-        images: images,
-      );
-    } finally {
-      yt.close();
-    }
-  }
-
   // ------------------------- رابط ملف مباشر -------------------------
   static ExtractResult? _direct(String url) {
     final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
@@ -304,11 +668,6 @@ class ExtractorEngine {
   }
 
   // ------------------------- فيسبوك وأي صفحة ويب -------------------------
-  static const _desktopUA =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-  static const _botUA = 'facebookexternalhit/1.1';
-
   static String _unescape(String s) {
     String out;
     try {
@@ -346,8 +705,51 @@ class ExtractorEngine {
     return null;
   }
 
+  /// يقرأ الصفحة بمكتبة html: og:video و <video> و <source>
+  static _PageInfo _parseDom(String htmlText, String base) {
+    final doc = html_parser.parse(htmlText);
+
+    String? meta(String key) {
+      final e = doc.querySelector('meta[property="$key"]') ??
+          doc.querySelector('meta[name="$key"]');
+      final c = e?.attributes['content']?.trim();
+      return (c == null || c.isEmpty) ? null : c;
+    }
+
+    final baseUri = Uri.tryParse(base);
+    final seen = <String>{};
+    final vids = <String>[];
+
+    void add(String? raw) {
+      if (raw == null || raw.isEmpty) return;
+      var abs = raw;
+      try {
+        if (baseUri != null) abs = baseUri.resolve(raw).toString();
+      } catch (_) {}
+      if (!abs.toLowerCase().startsWith('http')) return;
+      final path = Uri.tryParse(abs)?.path.toLowerCase() ?? '';
+      if (path.endsWith('.m3u8') || path.endsWith('.mpd')) return;
+      if (seen.add(abs)) vids.add(abs);
+    }
+
+    add(meta('og:video:secure_url'));
+    add(meta('og:video:url'));
+    add(meta('og:video'));
+    add(meta('twitter:player:stream'));
+    for (final e in doc.querySelectorAll('video')) {
+      add(e.attributes['src']);
+    }
+    for (final e in doc.querySelectorAll('video source')) {
+      add(e.attributes['src']);
+    }
+
+    final title = meta('og:title') ?? doc.querySelector('title')?.text.trim();
+    return _PageInfo(title, meta('og:image'), vids);
+  }
+
   static Future<ExtractResult> _webPage(String url) async {
-    String? hd, sd, ogVideo, thumb, title;
+    String? hd, sd, thumb, title;
+    List<String> others = [];
 
     for (final ua in [_desktopUA, _botUA]) {
       final html = await _loadHtml(url, ua);
@@ -365,19 +767,13 @@ class ExtractorEngine {
         r'sd_src_no_ratelimit:"([^"]+)"',
         r'sd_src:"([^"]+)"',
       ]);
-      ogVideo ??= _grab(html, [
-        r'<meta[^>]+property="og:video:secure_url"[^>]+content="([^"]+)"',
-        r'<meta[^>]+property="og:video:url"[^>]+content="([^"]+)"',
-        r'<meta[^>]+property="og:video"[^>]+content="([^"]+)"',
-      ]);
-      thumb ??= _grab(html, [
-        r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"',
-      ]);
-      title ??= _grab(html, [
-        r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"',
-      ]);
 
-      if (hd != null || sd != null || ogVideo != null) break;
+      final info = _parseDom(html, url);
+      thumb ??= info.thumb;
+      title ??= info.title;
+      if (others.isEmpty) others = info.videos;
+
+      if (hd != null || sd != null || others.isNotEmpty) break;
     }
 
     final videos = <MediaOption>[];
@@ -401,15 +797,20 @@ class ExtractorEngine {
         height: 360,
       ));
     }
-    if (videos.isEmpty && ogVideo != null) {
-      videos.add(MediaOption(
-        title: 'فيديو — أفضل جودة متاحة',
-        subtitle: 'صوت وصورة',
-        type: 'video',
-        url: ogVideo,
-        ext: 'mp4',
-        height: 480,
-      ));
+    if (videos.isEmpty && others.isNotEmpty) {
+      final list = others.take(4).toList();
+      for (var i = 0; i < list.length; i++) {
+        videos.add(MediaOption(
+          title: list.length == 1
+              ? 'فيديو — أفضل جودة متاحة'
+              : 'فيديو — خيار ${i + 1}',
+          subtitle: 'صوت وصورة',
+          type: 'video',
+          url: list[i],
+          ext: _videoExtFromUrl(list[i]),
+          height: 480,
+        ));
+      }
     }
 
     final images = <MediaOption>[];
