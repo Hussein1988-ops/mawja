@@ -9,12 +9,15 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
-import 'download_sheet.dart';
-import 'share_app.dart';
-import 'download_core.dart';
-import 'download_worker.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
+import 'download_core.dart';
+import 'download_sheet.dart';
+import 'download_worker.dart';
+import 'downloads_panel.dart';
+import 'settings_screen.dart';
+import 'settings_store.dart';
+import 'share_app.dart';
 import 'splash_screen.dart';
 import 'ui_kit.dart';
 
@@ -73,13 +76,12 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final TextEditingController _urlController = TextEditingController();
   final FocusNode _focus = FocusNode();
   String _appVersion = '1.0.0';
   bool _isCheckingUpdate = false;
   StreamSubscription? _intentSub;
-  final List<Map<String, String>> _downloadsHistory = [];
 
   final String _githubVersionUrl =
       'https://raw.githubusercontent.com/Hussein1988-ops/mawja/main/version.json';
@@ -87,18 +89,29 @@ class _HomeScreenState extends State<HomeScreen> {
       'https://github.com/Hussein1988-ops/mawja/releases/latest';
 
   bool get _isMobile => Platform.isAndroid || Platform.isIOS;
-  bool get _isDesktop =>
-      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _focus.addListener(() {
       if (mounted) setState(() {});
     });
     _loadAppVersion();
     _initSharingListener();
     _askNotificationPermission();
+    SettingsStore.load();
+    BackgroundDownloads.init();
+    DownloadsStore.syncFromPrefs();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // عند العودة للتطبيق: نحدّث قائمة التحميلات (قد تكون اكتملت بالخلفية)
+    if (state == AppLifecycleState.resumed) {
+      SettingsStore.load();
+      DownloadsStore.syncFromPrefs();
+    }
   }
 
   /// إذن الإشعارات (أندرويد 13+) لإظهار تقدم التحميل بالخلفية
@@ -122,7 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _initSharingListener() {
-    // استقبال "مشاركة" متاح على الموبايل فقط (ليس على ويندوز)
+    // استقبال "مشاركة" داخل الشاشة الرئيسية (احتياط). المشاركة العادية تذهب للوحة الشفافة.
     if (!_isMobile) return;
     try {
       ReceiveSharingIntent.instance.getInitialMedia().then((value) {
@@ -161,16 +174,8 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => DownloadOptionsSheet(
         url: extractedUrl,
         onDownloadStarted: (title, type, quality, savedPath) {
-          setState(() {
-            _downloadsHistory.insert(0, {
-              'title': title,
-              'type': type,
-              'quality': quality,
-              'path': savedPath,
-            });
-          });
           _showSnackBar(Platform.isAndroid
-              ? '⬇️ بدأ التحميل بالخلفية — تابعه من الإشعارات'
+              ? '⬇️ بدأ التحميل بالخلفية — تابعه من قسم "جارية" أو من الإشعارات'
               : '✅ تم الحفظ في: ${File(savedPath).parent.path}');
         },
       ),
@@ -185,6 +190,17 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     setState(() => _urlController.text = text);
+  }
+
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          appVersion: _appVersion,
+          onCheckUpdate: _checkForUpdates,
+        ),
+      ),
+    );
   }
 
   bool _isNewer(String a, String b) {
@@ -218,22 +234,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _showInFolder(String path) async {
-    try {
-      if (Platform.isWindows) {
-        await Process.run('explorer.exe', ['/select,$path']);
-      } else if (Platform.isMacOS) {
-        await Process.run('open', ['-R', path]);
-      } else if (Platform.isLinux) {
-        await Process.run('xdg-open', [File(path).parent.path]);
-      }
-    } catch (_) {
-      _showSnackBar('تعذر فتح المجلد.');
-    }
-  }
-
   Future<void> _checkForUpdates() async {
-    setState(() => _isCheckingUpdate = true);
+    if (mounted) setState(() => _isCheckingUpdate = true);
     try {
       final response = await http.get(Uri.parse(_githubVersionUrl));
       if (response.statusCode == 200) {
@@ -410,21 +412,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  IconData _iconForType(String? type) {
-    switch (type) {
-      case 'audio':
-        return LucideIcons.music;
-      case 'image':
-        return LucideIcons.image;
-      case 'file':
-        return Icons.insert_drive_file_rounded;
-      default:
-        return LucideIcons.video;
-    }
-  }
-
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _intentSub?.cancel();
     _urlController.dispose();
     _focus.dispose();
@@ -456,17 +446,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildTipCard() {
     final String tip = _isMobile
-        ? 'اضغط "مشاركة" من يوتيوب أو فيسبوك أو أي تطبيق واختر (موجة) لتظهر لك خيارات الفيديو والصوت والصور فوراً!'
+        ? 'اضغط "مشاركة" من يوتيوب أو فيسبوك أو أي تطبيق واختر (موجة) لتظهر لك لوحة صغيرة فوق التطبيق بخيارات الفيديو والصوت والصور فوراً!'
         : 'الصق رابط الفيديو أو الملف أو البرنامج في الخانة بالأسفل ثم اضغط السهم لتظهر لك خيارات التحميل.';
 
     return FadeSlideIn(
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
+          gradient: const LinearGradient(
             colors: [
-              const Color.fromRGBO(0, 210, 255, 0.15),
-              const Color.fromRGBO(58, 123, 213, 0.05),
+              Color.fromRGBO(0, 210, 255, 0.15),
+              Color.fromRGBO(58, 123, 213, 0.05),
             ],
             begin: Alignment.topRight,
             end: Alignment.bottomLeft,
@@ -497,6 +487,27 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildChips() {
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          _chip('يوتيوب', LucideIcons.video, 0),
+          _chip('فيسبوك', LucideIcons.video, 1),
+          _chip('تيك توك', LucideIcons.video, 2),
+          _chip('X / تويتر', LucideIcons.video, 3),
+          _chip('فيميو', LucideIcons.video, 4),
+          _chip('تيليجرام', LucideIcons.video, 5),
+          _chip('صوت MP3', LucideIcons.music, 6),
+          _chip('صور', LucideIcons.image, 7),
+          _chip('ملفات وبرامج', Icons.insert_drive_file_rounded, 8),
+        ],
+      ),
+    );
+  }
+
   Widget _buildInput() {
     final bool focused = _focus.hasFocus;
     return FadeSlideIn(
@@ -506,14 +517,14 @@ class _HomeScreenState extends State<HomeScreen> {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(14),
           boxShadow: focused
-              ? [
-                  const BoxShadow(
+              ? const [
+                  BoxShadow(
                     color: Color.fromRGBO(0, 210, 255, 0.35),
                     blurRadius: 16,
                     spreadRadius: 1,
                   ),
                 ]
-              : [],
+              : const [],
         ),
         child: TextField(
           controller: _urlController,
@@ -552,193 +563,15 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildEmpty() {
-    return const Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          BobbingWidget(
-            child: Icon(LucideIcons.folderDown, size: 54, color: Colors.white12),
-          ),
-          SizedBox(height: 12),
-          Text(
-            'لا توجد تحميلات حالياً',
-            style: TextStyle(color: Colors.white38, fontSize: 15),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHistory() {
-    return ListView.separated(
-      itemCount: _downloadsHistory.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final item = _downloadsHistory[index];
-        final String path = item['path'] ?? '';
-        return FadeSlideIn(
-          key: ValueKey(path),
-          child: ListTile(
-            tileColor: kCard,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: Colors.white10),
-            ),
-            leading: Icon(_iconForType(item['type']), color: kCyan),
-            title: Text(
-              item['title'] ?? 'ملف محمّل',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-            ),
-            subtitle: Text(
-              item['quality'] ?? '',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 11, color: Colors.white60),
-            ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_isDesktop)
-                  IconButton(
-                    tooltip: 'إظهار في المجلد',
-                    icon: const Icon(Icons.folder_open_rounded, color: kCyan),
-                    onPressed: () => _showInFolder(path),
-                  ),
-                IconButton(
-                  tooltip: 'فتح',
-                  icon: const Icon(LucideIcons.externalLink, color: kCyan),
-                  onPressed: () async {
-                    if (path.isNotEmpty && File(path).existsSync()) {
-                      await OpenFilex.open(path);
-                    } else {
-                      _showSnackBar('الملف غير موجود في المسار المحدد.');
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  /// تحميلات ويندوز الجارية (تكمل حتى لو أُغلقت اللوحة)
-  Widget _buildActiveDownloads() {
-    return ValueListenableBuilder<List<ActiveDownload>>(
-      valueListenable: InAppDownloads.active,
-      builder: (context, list, _) {
-        if (list.isEmpty) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 200),
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: list.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, i) {
-                final d = list[i];
-                final bool failed = d.error != null;
-                return Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: kCard,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: failed
-                          ? Colors.redAccent
-                          : const Color.fromRGBO(0, 210, 255, 0.35),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              d.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 13),
-                            ),
-                            const SizedBox(height: 6),
-                            if (failed)
-                              Text('فشل: ${d.error}',
-                                  style: const TextStyle(
-                                      fontSize: 12, color: Colors.redAccent))
-                            else ...[
-                              LinearProgressIndicator(
-                                value: d.progress > 0 ? d.progress : null,
-                                minHeight: 6,
-                                backgroundColor: Colors.white12,
-                                color: kCyan,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(d.text,
-                                  style: const TextStyle(
-                                      fontSize: 11, color: Colors.white60)),
-                            ],
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: failed ? 'إخفاء' : 'إلغاء',
-                        icon: const Icon(Icons.close_rounded,
-                            color: Colors.white54),
-                        onPressed: () => failed
-                            ? InAppDownloads.dismiss(d)
-                            : InAppDownloads.cancel(d),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Widget _buildFooter() {
-    return FadeSlideIn(
+    return const FadeSlideIn(
       index: 3,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-        decoration: BoxDecoration(
-          color: kCard,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white10),
-        ),
-        child: Column(
-          children: [
-            const Text(
-              'أم مؤمل 92  |  Umm Mu\'ammal 92',
-              style: TextStyle(
-                color: kCyan,
-                fontWeight: FontWeight.bold,
-                fontSize: 13,
-              ),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'تم التطوير بواسطة حسين عبد المجيد',
-              style: TextStyle(color: Colors.white70, fontSize: 12),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '© 2026 amulie92  •  جميع الحقوق محفوظة  •  الإصدار $_appVersion',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white38, fontSize: 11),
-            ),
-          ],
+      child: Padding(
+        padding: EdgeInsets.only(top: 4),
+        child: Text(
+          'تم التطوير بواسطة حسين عبد المجيد  •  © 2026 amulie92',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.white38, fontSize: 11),
         ),
       ),
     );
@@ -770,34 +603,24 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(left: 12),
-            child: TextButton.icon(
-              onPressed: _isCheckingUpdate ? null : _checkForUpdates,
-              style: TextButton.styleFrom(
-                backgroundColor: kCard,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: kCyan, width: 0.8),
-                ),
-              ),
-              icon: _isCheckingUpdate
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: kCyan),
-                    )
-                  : const Icon(LucideIcons.refreshCw, size: 16, color: kCyan),
-              label: const Text(
-                'تحديث',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold),
-              ),
-            ),
+          IconButton(
+            tooltip: 'البحث عن تحديث',
+            onPressed: _isCheckingUpdate ? null : _checkForUpdates,
+            icon: _isCheckingUpdate
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child:
+                        CircularProgressIndicator(strokeWidth: 2, color: kCyan),
+                  )
+                : const Icon(LucideIcons.refreshCw, size: 20, color: kCyan),
           ),
+          IconButton(
+            tooltip: 'خيارات البرنامج',
+            onPressed: _openSettings,
+            icon: const Icon(Icons.settings_rounded, color: Colors.white70),
+          ),
+          const SizedBox(width: 6),
         ],
       ),
       body: Stack(
@@ -810,46 +633,31 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.all(18.0),
                 child: Column(
                   children: [
-                    _buildTipCard(),
-                    const SizedBox(height: 14),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _chip('يوتيوب', LucideIcons.video, 0),
-                          _chip('فيسبوك', LucideIcons.video, 1),
-                          _chip('تيك توك', LucideIcons.video, 2),
-                          _chip('X / تويتر', LucideIcons.video, 3),
-                          _chip('فيميو', LucideIcons.video, 4),
-                          _chip('تيليجرام', LucideIcons.video, 5),
-                          _chip('صوت', LucideIcons.music, 6),
-                          _chip('صور', LucideIcons.image, 7),
-                          _chip('ملفات وبرامج',
-                              Icons.insert_drive_file_rounded, 8),
-                        ],
-                      ),
+                    // الإرشادات والرقاقات تظهر فقط عندما لا توجد تحميلات (لتوفير المساحة)
+                    ValueListenableBuilder<List<DownloadRecord>>(
+                      valueListenable: DownloadsStore.records,
+                      builder: (context, list, _) {
+                        return AnimatedSize(
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeOut,
+                          alignment: Alignment.topCenter,
+                          child: list.isEmpty
+                              ? Column(
+                                  children: [
+                                    _buildTipCard(),
+                                    const SizedBox(height: 14),
+                                    _buildChips(),
+                                    const SizedBox(height: 14),
+                                  ],
+                                )
+                              : const SizedBox(width: double.infinity),
+                        );
+                      },
                     ),
-                    const SizedBox(height: 14),
                     _buildInput(),
                     const SizedBox(height: 14),
-                    _buildActiveDownloads(),
-                    Expanded(
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 300),
-                        child: _downloadsHistory.isEmpty
-                            ? KeyedSubtree(
-                                key: const ValueKey('empty'),
-                                child: _buildEmpty(),
-                              )
-                            : KeyedSubtree(
-                                key: const ValueKey('history'),
-                                child: _buildHistory(),
-                              ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
+                    Expanded(child: DownloadsPanel(onMessage: _showSnackBar)),
+                    const SizedBox(height: 10),
                     _buildFooter(),
                   ],
                 ),
