@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'download_core.dart';
 import 'extractor_engine.dart';
+import 'settings_store.dart';
 import 'ui_kit.dart';
 
 class DownloadOption {
@@ -15,6 +16,7 @@ class DownloadOption {
   final IconData icon;
   final Object? source; // مصدر المكتبة (يوتيوب)
   final Object? mergeAudio; // ستريم صوت يُدمج مع الفيديو (جودات عالية)
+  final bool toMp3; // تحويل إلى MP3 بعد التحميل
 
   DownloadOption({
     required this.title,
@@ -26,6 +28,7 @@ class DownloadOption {
     this.fileName,
     this.source,
     this.mergeAudio,
+    this.toMp3 = false,
   });
 }
 
@@ -93,6 +96,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       fileName: m.fileName,
       source: m.source,
       mergeAudio: m.mergeAudio,
+      toMp3: m.toMp3,
       icon: icon,
     );
   }
@@ -114,10 +118,15 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
         _options['audio'] = r.audios.map(_toOption).toList();
         _options['image'] = r.images.map(_toOption).toList();
         _options['file'] = r.files.map(_toOption).toList();
-        _selectedCategory = ['video', 'audio', 'image', 'file'].firstWhere(
-          (k) => _options[k]!.isNotEmpty,
-          orElse: () => 'video',
-        );
+        final preferred = SettingsStore.defaultTab;
+        if ((_options[preferred] ?? <DownloadOption>[]).isNotEmpty) {
+          _selectedCategory = preferred;
+        } else {
+          _selectedCategory = ['video', 'audio', 'image', 'file'].firstWhere(
+            (k) => _options[k]!.isNotEmpty,
+            orElse: () => 'video',
+          );
+        }
         _loading = false;
       });
     } catch (e) {
@@ -156,6 +165,8 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
         final ok = await BackgroundDownloads.enqueue(
           kind: tag == null ? 'http' : (audioTag != null ? 'yt_merge' : 'yt'),
           audioTag: audioTag,
+          toMp3: option.toMp3,
+          mp3Bitrate: SettingsStore.mp3Bitrate,
           url: option.url,
           videoUrl: widget.url,
           tag: tag,
