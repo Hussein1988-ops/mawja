@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 env:
-  FLUTTER_VERSION: '3.27.4'
+  FLUTTER_VERSION: '3.50.2'
 
 jobs:
   # ===================== نسخة الأندرويد APK =====================
@@ -37,7 +37,9 @@ jobs:
 
       - name: Add Android native code (share panel + background downloads)
         run: |
-          NS=$(grep -E "namespace" android/app/build.gradle | head -1 | sed -E "s/.*[\"']([^\"']+)[\"'].*/\1/")
+          GRADLE=android/app/build.gradle
+          if [ -f android/app/build.gradle.kts ]; then GRADLE=android/app/build.gradle.kts; fi
+          NS=$(grep -E "namespace" "$GRADLE" | head -1 | sed -E "s/.*[\"']([^\"']+)[\"'].*/\1/")
           echo "App namespace: $NS"
           [ -n "$NS" ] || { echo "namespace not found"; exit 1; }
           mkdir -p android/app/src/main/kotlin
@@ -148,8 +150,10 @@ jobs:
               open(p, 'w', encoding='utf-8').write(s)
           PY
             # مكتبة التحويل تتطلب أندرويد 7 (API 24) فما فوق
-            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle
-            grep -n "minSdk" android/app/build.gradle || true
+            GRADLE=android/app/build.gradle
+            if [ -f android/app/build.gradle.kts ]; then GRADLE=android/app/build.gradle.kts; fi
+            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' "$GRADLE"
+            grep -n "minSdk" "$GRADLE" || true
             echo "MP3 converter enabled"
           else
             echo "mp3_converter_android.dart.txt not found - building without MP3 conversion"
@@ -160,7 +164,13 @@ jobs:
         run: echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
 
       - name: Install dependencies
-        run: flutter pub get
+        run: |
+          if ! flutter pub get; then
+            echo "::warning::pub get failed - building without MP3 converter"
+            cp /tmp/mp3_stub.dart lib/mp3_converter.dart
+            cp /tmp/pubspec.bak pubspec.yaml
+            flutter pub get
+          fi
 
       - name: Generate app icons
         run: dart run flutter_launcher_icons
