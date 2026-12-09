@@ -7,14 +7,21 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
+import java.nio.ByteBuffer
 
 /**
  * خدمة تحميل بالخلفية (Foreground Service):
@@ -114,6 +121,15 @@ class DownloadService : Service() {
                     notifyProgress(id, pct, text)
                     result.success(null)
                 }
+                "mux" -> {
+                    val v = call.argument<String>("video") ?: ""
+                    val a = call.argument<String>("audio") ?: ""
+                    val o = call.argument<String>("out") ?: ""
+                    Thread {
+                        val ok = muxFiles(v, a, o)
+                        Handler(Looper.getMainLooper()).post { result.success(ok) }
+                    }.start()
+                }
                 "finish" -> {
                     val id = call.argument<Int>("id") ?: 0
                     val state = call.argument<String>("state") ?: "failed"
@@ -203,10 +219,16 @@ class DownloadService : Service() {
                 cancelIntent(id)
             )
         nm.notify(JOB_BASE + id, b.build())
+        DownloadBridge.dispatch(
+            hashMapOf("id" to id, "state" to "progress", "pct" to pct, "text" to text)
+        )
     }
 
     private fun finishJob(id: Int, state: String, name: String, reason: String) {
         nm.cancel(JOB_BASE + id)
+        DownloadBridge.dispatch(
+            hashMapOf("id" to id, "state" to state, "reason" to reason, "name" to name)
+        )
         val title = titles.remove(id) ?: name
         if (state == "done") {
             val n = newBuilder(CH_DONE)
@@ -231,6 +253,76 @@ class DownloadService : Service() {
             stopSelfSafely()
         } else {
             updateSummary()
+        }
+    }
+
+    // ---------------------- دمج فيديو + صوت بدون إعادة ترميز ----------------------
+    private fun selectTrack(ex: MediaExtractor, prefix: String): Int {
+        for (i in 0 until ex.trackCount) {
+            val mime = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: ""
+            if (mime.startsWith(prefix)) return i
+        }
+        return -1
+    }
+
+    private fun muxFiles(videoPath: String, audioPath: String, outPath: String): Boolean {
+        val vEx = MediaExtractor()
+        val aEx = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        try {
+            vEx.setDataSource(videoPath)
+            aEx.setDataSource(audioPath)
+            val vTrack = selectTrack(vEx, "video/")
+            val aTrack = selectTrack(aEx, "audio/")
+            if (vTrack < 0 || aTrack < 0) return false
+            vEx.selectTrack(vTrack)
+            aEx.selectTrack(aTrack)
+
+            val m = MediaMuxer(outPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = m
+            val vOut = m.addTrack(vEx.getTrackFormat(vTrack))
+            val aOut = m.addTrack(aEx.getTrackFormat(aTrack))
+            m.start()
+
+            val buf = ByteBuffer.allocate(8 * 1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            var vDone = false
+            var aDone = false
+            while (true) {
+                val vt = if (vDone) -1L else vEx.sampleTime
+                val at = if (aDone) -1L else aEx.sampleTime
+                if (vt < 0) vDone = true
+                if (at < 0) aDone = true
+                if (vDone && aDone) break
+
+                val useVideo = !vDone && (aDone || vt <= at)
+                val ex = if (useVideo) vEx else aEx
+                val track = if (useVideo) vOut else aOut
+
+                buf.clear()
+                val size = ex.readSampleData(buf, 0)
+                if (size < 0) {
+                    if (useVideo) vDone = true else aDone = true
+                    continue
+                }
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = ex.sampleTime
+                info.flags =
+                    if ((ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    else 0
+                m.writeSampleData(track, buf, info)
+                ex.advance()
+            }
+            m.stop()
+            return true
+        } catch (e: Exception) {
+            return false
+        } finally {
+            try { vEx.release() } catch (e: Exception) {}
+            try { aEx.release() } catch (e: Exception) {}
+            try { muxer?.release() } catch (e: Exception) {}
         }
     }
 
