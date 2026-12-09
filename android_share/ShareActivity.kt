@@ -23,6 +23,7 @@ class ShareActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        DownloadBridge.register(flutterEngine, this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -40,5 +41,10 @@ class ShareActivity : FlutterActivity() {
     private fun sharedText(): String? {
         val i = intent ?: return null
         return i.getStringExtra(Intent.EXTRA_TEXT)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        DownloadBridge.unregister(flutterEngine)
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 }
