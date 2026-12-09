@@ -1,6 +1,6 @@
 {
-  "version": "1.0.6",
-  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.6/mawja-v1.0.6.apk",
-  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.6/Mawja-Windows-v1.0.6.zip",
-  "notes": "إصلاح المشاركة والتحميل بالخلفية، وجودات أعلى (حتى 1080p) مع أسماء ملفات بعنوان الفيديو."
+  "version": "1.0.7",
+  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.7/mawja-v1.0.7.apk",
+  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.7/Mawja-Windows-v1.0.7.zip",
+  "notes": "شاشة خيارات، قسما التحميلات (جارية ومكتملة مفصولة)، وتحويل الصوت إلى MP3."
 }

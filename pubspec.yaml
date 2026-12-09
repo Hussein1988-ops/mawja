@@ -1,7 +1,7 @@
 name: mawja_downloader
 description: تطبيق موجة لتحميل الفيديوهات والصوتيات والصور - أم مؤمل 92
 publish_to: 'none'
-version: 1.0.6+7
+version: 1.0.7+8
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -26,6 +26,8 @@ dependencies:
   youtube_explode_dart: ^2.3.0
   # قراءة صفحات الويب (og:video و video و source) للمواقع الأخرى
   html: ^0.15.4
+  # حفظ الإعدادات وسجل التحميلات
+  shared_preferences: ^2.3.2
 
 dev_dependencies:
   flutter_test:
