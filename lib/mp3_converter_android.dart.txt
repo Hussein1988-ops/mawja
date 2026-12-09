@@ -1,0 +1,51 @@
+import 'package:su3_flutter_audio_converter/su3_flutter_audio_converter.dart'
+    as su3;
+
+/// تحويل الصوت إلى MP3 (FFmpeg + LAME مدمجة داخل المكتبة، بدون إنترنت).
+/// تعمل عبر FFI فتشتغل حتى داخل خدمة التحميل بالخلفية.
+class Mp3Converter {
+  static bool get supported => true;
+
+  static Future<bool> convert({
+    required String inputPath,
+    required String outputPath,
+    int bitrateKbps = 192,
+    void Function(double progress)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final converter = su3.AudioConverter();
+    final token = su3.CancelToken();
+    var finished = false;
+
+    // مراقبة طلب الإلغاء أثناء التحويل
+    if (isCancelled != null) {
+      () async {
+        while (!finished) {
+          if (isCancelled()) {
+            token.cancel();
+            break;
+          }
+          await Future.delayed(const Duration(milliseconds: 500));
+        }
+      }();
+    }
+
+    try {
+      await converter.convert(
+        inputPath: inputPath,
+        outputPath: outputPath,
+        options: su3.ConvertOptions(
+          outputFormat: su3.AudioFormat.mp3,
+          bitrateKbps: bitrateKbps,
+        ),
+        onProgress: (p) {
+          if (onProgress != null) onProgress(p);
+        },
+        cancelToken: token,
+      );
+      return true;
+    } finally {
+      finished = true;
+    }
+  }
+}

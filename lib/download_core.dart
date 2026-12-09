@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'extractor_engine.dart';
 
 String mb(int bytes) => '${(bytes / 1048576).toStringAsFixed(1)} MB';
@@ -77,13 +78,290 @@ String uniquePath(String folder, String name) {
   return '$folder$sep${base}_$i$ext';
 }
 
+/// إظهار ملف داخل مجلده (سطح المكتب)
+Future<void> showInFolder(String path) async {
+  try {
+    if (Platform.isWindows) {
+      await Process.run('explorer.exe', ['/select,$path']);
+    } else if (Platform.isMacOS) {
+      await Process.run('open', ['-R', path]);
+    } else if (Platform.isLinux) {
+      await Process.run('xdg-open', [File(path).parent.path]);
+    }
+  } catch (_) {}
+}
+
+/// فتح مجلد (سطح المكتب)
+Future<void> openFolder(String dir) async {
+  try {
+    if (Platform.isWindows) {
+      await Process.run('explorer.exe', [dir]);
+    } else if (Platform.isMacOS) {
+      await Process.run('open', [dir]);
+    } else if (Platform.isLinux) {
+      await Process.run('xdg-open', [dir]);
+    }
+  } catch (_) {}
+}
+
+// ======================= سجل التحميلات (جارية + مكتملة) =======================
+class DownloadRecord {
+  final int id;
+  final String title; // وصف الخيار (مثل: فيديو MP4 — 720p)
+  final String name; // اسم الملف
+  final String type; // video | audio | image | file
+  final String path;
+  final int time;
+  String state; // active | done | failed
+  double progress;
+  String text;
+  String? error;
+
+  DownloadRecord({
+    required this.id,
+    required this.title,
+    required this.name,
+    required this.type,
+    required this.path,
+    required this.time,
+    this.state = 'active',
+    this.progress = 0,
+    this.text = 'جاري التحضير...',
+    this.error,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'name': name,
+        'type': type,
+        'path': path,
+        'time': time,
+        'state': state,
+      };
+
+  static DownloadRecord? fromJson(dynamic j) {
+    try {
+      final m = Map<String, dynamic>.from(j as Map);
+      return DownloadRecord(
+        id: (m['id'] as num).toInt(),
+        title: (m['title'] ?? '').toString(),
+        name: (m['name'] ?? '').toString(),
+        type: (m['type'] ?? 'file').toString(),
+        path: (m['path'] ?? '').toString(),
+        time: (m['time'] as num?)?.toInt() ?? 0,
+        state: (m['state'] ?? 'active').toString(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class DownloadsStore {
+  static final ValueNotifier<List<DownloadRecord>> records =
+      ValueNotifier<List<DownloadRecord>>(<DownloadRecord>[]);
+
+  static int _counter =
+      (DateTime.now().millisecondsSinceEpoch ~/ 1000) % 100000000;
+  static int nextId() => ++_counter;
+
+  static void _emit() {
+    records.value = List<DownloadRecord>.from(records.value);
+  }
+
+  static DownloadRecord? find(int id) {
+    for (final r in records.value) {
+      if (r.id == id) return r;
+    }
+    return null;
+  }
+
+  static Future<void> _save() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final keep = records.value
+          .where((r) => r.state != 'failed')
+          .map((r) => r.toJson())
+          .toList();
+      await p.setString('downloads_v1', jsonEncode(keep));
+    } catch (_) {}
+  }
+
+  /// قراءة السجل المحفوظ ودمجه مع الموجود (يُستدعى عند الفتح والعودة للتطبيق)
+  static Future<void> syncFromPrefs() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.reload();
+      final raw = p.getString('downloads_v1');
+      if (raw != null) {
+        final list = jsonDecode(raw) as List;
+        final existing = records.value.map((r) => r.id).toSet();
+        final merged = List<DownloadRecord>.from(records.value);
+        for (final j in list) {
+          final r = DownloadRecord.fromJson(j);
+          if (r != null && !existing.contains(r.id)) merged.add(r);
+        }
+        records.value = merged;
+      }
+    } catch (_) {}
+    reconcile();
+  }
+
+  static bool _hasFreshPart(String path) {
+    final names = <String>[
+      '$path.part',
+      '$path.v.part',
+      '$path.a.part',
+      '$path.src.m4a',
+      '$path.part.mp3',
+    ];
+    final now = DateTime.now();
+    for (final n in names) {
+      try {
+        final f = File(n);
+        if (f.existsSync() &&
+            now.difference(f.lastModifiedSync()).inMinutes < 5) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  /// يطابق السجل مع الملفات الفعلية على الجهاز
+  static void reconcile() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final out = <DownloadRecord>[];
+    for (final r in records.value) {
+      if (r.state == 'failed') {
+        out.add(r); // الفاشلة تبقى ظاهرة حتى يخفيها المستخدم
+        continue;
+      }
+      final exists = File(r.path).existsSync();
+      if (r.state == 'done') {
+        if (exists) out.add(r); // لو انحذف الملف نخفيه من القائمة
+        continue;
+      }
+      // جاري
+      if (exists) {
+        r.state = 'done';
+        r.progress = 1;
+        out.add(r);
+      } else if (_hasFreshPart(r.path) || now - r.time < 30000) {
+        out.add(r);
+      }
+    }
+    out.sort((a, b) => b.time.compareTo(a.time));
+    records.value = out;
+    _save();
+  }
+
+  static void add(DownloadRecord r) {
+    records.value = <DownloadRecord>[r, ...records.value];
+    _save();
+  }
+
+  static void update(int id, {double? progress, String? text}) {
+    final r = find(id);
+    if (r == null) return;
+    if (progress != null) r.progress = progress;
+    if (text != null) r.text = text;
+    _emit();
+  }
+
+  static void markDone(int id) {
+    final r = find(id);
+    if (r == null) return;
+    r.state = 'done';
+    r.progress = 1;
+    r.error = null;
+    _emit();
+    _save();
+  }
+
+  static void markFailed(int id, String err) {
+    final r = find(id);
+    if (r == null) return;
+    r.state = 'failed';
+    r.error = err;
+    _emit();
+    _save();
+  }
+
+  static void remove(int id, {bool deleteFile = false}) {
+    final r = find(id);
+    if (r != null && deleteFile) {
+      try {
+        final f = File(r.path);
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
+    records.value = records.value.where((x) => x.id != id).toList();
+    _save();
+  }
+
+  static void clearDone({bool deleteFiles = false}) {
+    if (deleteFiles) {
+      for (final r in records.value) {
+        if (r.state == 'done') {
+          try {
+            final f = File(r.path);
+            if (f.existsSync()) f.deleteSync();
+          } catch (_) {}
+        }
+      }
+    }
+    records.value = records.value.where((x) => x.state != 'done').toList();
+    _save();
+  }
+
+  /// أحداث قادمة من خدمة الأندرويد
+  static void onServiceEvent(Map<String, dynamic> m) {
+    final id = (m['id'] as num?)?.toInt();
+    if (id == null) return;
+    final state = (m['state'] ?? '').toString();
+    switch (state) {
+      case 'progress':
+        final pct = (m['pct'] as num?)?.toInt() ?? -1;
+        update(id,
+            progress: pct >= 0 ? pct / 100.0 : 0.0,
+            text: (m['text'] ?? '').toString());
+        break;
+      case 'done':
+        markDone(id);
+        break;
+      case 'failed':
+        markFailed(id, (m['reason'] ?? 'فشل التحميل').toString());
+        break;
+      case 'cancelled':
+        remove(id);
+        break;
+    }
+  }
+}
+
 // ======================= أندرويد: خدمة التحميل بالخلفية =======================
 class BackgroundDownloads {
   static const MethodChannel _ch = MethodChannel('mawja/dl');
-  static int _counter =
-      (DateTime.now().millisecondsSinceEpoch ~/ 1000) % 100000000;
+  static bool _inited = false;
 
   static bool get supported => Platform.isAndroid;
+
+  /// يستقبل تقدم التحميل من الخدمة ويحدّث القائمة
+  static void init() {
+    if (!supported || _inited) return;
+    _inited = true;
+    _ch.setMethodCallHandler((call) async {
+      if (call.method == 'event') {
+        try {
+          DownloadsStore.onServiceEvent(
+              Map<String, dynamic>.from(call.arguments as Map));
+        } catch (_) {}
+      }
+      return null;
+    });
+  }
 
   /// يرسل مهمة التحميل لخدمة الأندرويد (تكمل حتى لو أُغلقت اللوحة)
   static Future<bool> enqueue({
@@ -96,56 +374,57 @@ class BackgroundDownloads {
     String? videoUrl,
     int? tag,
     int? audioTag,
+    bool toMp3 = false,
+    int mp3Bitrate = 192,
   }) async {
+    final id = DownloadsStore.nextId();
+    DownloadsStore.add(DownloadRecord(
+      id: id,
+      title: title,
+      name: name,
+      type: type,
+      path: path,
+      time: DateTime.now().millisecondsSinceEpoch,
+    ));
     final job = jsonEncode({
-      'id': ++_counter,
+      'id': id,
       'kind': kind,
       'url': url,
       'videoUrl': videoUrl,
       'tag': tag,
       'audioTag': audioTag,
+      'toMp3': toMp3,
+      'mp3Bitrate': mp3Bitrate,
       'path': path,
       'name': name,
       'type': type,
       'title': title,
     });
     try {
-      return (await _ch.invokeMethod<bool>('enqueue', job)) ?? false;
+      final ok = (await _ch.invokeMethod<bool>('enqueue', job)) ?? false;
+      if (!ok) DownloadsStore.remove(id);
+      return ok;
     } catch (_) {
-      return false;
+      DownloadsStore.remove(id);
+      rethrow;
     }
+  }
+
+  static Future<void> cancel(int id) async {
+    try {
+      await _ch.invokeMethod('cancel', id);
+    } catch (_) {}
   }
 }
 
 // ======================= ويندوز: تحميل داخل التطبيق (يكمل بعد إغلاق اللوحة) =======================
-class ActiveDownload {
-  final int id;
-  final String title;
-  final String path;
-  double progress = 0;
-  String text = 'جاري التحضير...';
-  String? error;
-  bool cancelled = false;
-  CancelToken? token;
-  ActiveDownload(this.id, this.title, this.path);
-}
-
 class InAppDownloads {
-  static final ValueNotifier<List<ActiveDownload>> active =
-      ValueNotifier<List<ActiveDownload>>(<ActiveDownload>[]);
-  static int _seq = 0;
+  static final Map<int, CancelToken> _tokens = <int, CancelToken>{};
+  static final Set<int> _cancelled = <int>{};
 
-  static void _refresh() {
-    active.value = List<ActiveDownload>.from(active.value);
-  }
-
-  static void dismiss(ActiveDownload d) {
-    active.value = active.value.where((x) => x.id != d.id).toList();
-  }
-
-  static void cancel(ActiveDownload d) {
-    d.cancelled = true;
-    d.token?.cancel();
+  static void cancel(int id) {
+    _cancelled.add(id);
+    _tokens[id]?.cancel();
   }
 
   static Future<void> _deleteQuiet(String path) async {
@@ -165,13 +444,21 @@ class InAppDownloads {
     required void Function(String name, String type, String title, String path)
         onDone,
   }) {
-    final d = ActiveDownload(++_seq, title, path);
-    active.value = <ActiveDownload>[...active.value, d];
-    _run(d, type, url, path, savedName, source, onDone);
+    final id = DownloadsStore.nextId();
+    DownloadsStore.add(DownloadRecord(
+      id: id,
+      title: title,
+      name: savedName,
+      type: type,
+      path: path,
+      time: DateTime.now().millisecondsSinceEpoch,
+    ));
+    _run(id, title, type, url, path, savedName, source, onDone);
   }
 
   static Future<void> _run(
-    ActiveDownload d,
+    int id,
+    String title,
     String type,
     String url,
     String path,
@@ -187,13 +474,14 @@ class InAppDownloads {
       sw.reset();
       sw.start();
       if (total > 0) {
-        d.progress = received / total;
-        d.text =
-            '${(d.progress * 100).toStringAsFixed(0)}%  •  ${mb(received)} / ${mb(total)}';
+        final p = received / total;
+        DownloadsStore.update(id,
+            progress: p,
+            text:
+                '${(p * 100).toStringAsFixed(0)}%  •  ${mb(received)} / ${mb(total)}');
       } else {
-        d.text = 'تم تحميل ${mb(received)}';
+        DownloadsStore.update(id, text: 'تم تحميل ${mb(received)}');
       }
-      _refresh();
     }
 
     try {
@@ -202,11 +490,11 @@ class InAppDownloads {
           source,
           path,
           onProgress: progress,
-          isCancelled: () => d.cancelled,
+          isCancelled: () => _cancelled.contains(id),
         );
       } else {
         final token = CancelToken();
-        d.token = token;
+        _tokens[id] = token;
         await Dio().download(
           url,
           path,
@@ -223,27 +511,27 @@ class InAppDownloads {
       final size = await File(path).length();
       if ((type == 'video' || type == 'audio') && size < 5000) {
         await _deleteQuiet(path);
-        d.error = 'الملف المستلم غير صالح (حجمه صغير جداً)';
-        _refresh();
+        DownloadsStore.markFailed(id, 'الملف المستلم غير صالح (حجمه صغير جداً)');
         return;
       }
-      dismiss(d);
-      onDone(savedName, type, d.title, path);
+      DownloadsStore.markDone(id);
+      onDone(savedName, type, title, path);
     } on DownloadCancelled {
       await _deleteQuiet(path);
-      dismiss(d);
+      DownloadsStore.remove(id);
     } on DioException catch (e) {
       await _deleteQuiet(path);
       if (CancelToken.isCancel(e)) {
-        dismiss(d);
+        DownloadsStore.remove(id);
       } else {
-        d.error = describeError(e);
-        _refresh();
+        DownloadsStore.markFailed(id, describeError(e));
       }
     } catch (e) {
       await _deleteQuiet(path);
-      d.error = describeError(e);
-      _refresh();
+      DownloadsStore.markFailed(id, describeError(e));
+    } finally {
+      _tokens.remove(id);
+      _cancelled.remove(id);
     }
   }
 }

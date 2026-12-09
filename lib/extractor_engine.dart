@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import 'mp3_converter.dart';
 
 /// يُرمى عندما يلغي المستخدم التحميل
 class DownloadCancelled implements Exception {
@@ -20,6 +21,7 @@ class MediaOption {
   final String? fileName; // الاسم الأصلي للملف (للملفات والبرامج)
   final Object? source; // مصدر المكتبة (يوتيوب): يُحمَّل عبر المكتبة نفسها
   final Object? mergeAudio; // ستريم صوت يُدمج مع الفيديو (جودات عالية)
+  final bool toMp3; // تحويل الصوت إلى MP3 بعد التحميل
 
   const MediaOption({
     required this.title,
@@ -31,6 +33,7 @@ class MediaOption {
     this.fileName,
     this.source,
     this.mergeAudio,
+    this.toMp3 = false,
   });
 }
 
@@ -231,6 +234,28 @@ class ExtractorEngine {
           fileName: '$base.$ext',
           source: a,
         ));
+      }
+
+      // 2.5) تحويل إلى MP3 (يعتمد على أفضل صوت m4a)
+      if (Mp3Converter.supported) {
+        final m4aList =
+            audioStreams.where((a) => a.container.name == 'mp4').toList();
+        if (m4aList.isNotEmpty) {
+          final a = m4aList.first;
+          audios.insert(
+            0,
+            MediaOption(
+              title: 'صوت MP3 (تحويل تلقائي)',
+              subtitle: 'يُحمَّل بأفضل جودة ثم يُحوَّل • ${_mb(a.size.totalBytes)} تقريباً',
+              type: 'audio',
+              url: a.url.toString(),
+              ext: 'mp3',
+              fileName: '$base.mp3',
+              source: a,
+              toMp3: true,
+            ),
+          );
+        }
       }
 
       // 3) جودات عالية (720p / 1080p ...): فيديو منفصل + صوت، يُدمجان تلقائياً (أندرويد)

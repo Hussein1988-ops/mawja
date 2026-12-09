@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'download_sheet.dart';
+import 'settings_store.dart';
 import 'ui_kit.dart';
 
 /// تطبيق صغير شفاف يعمل داخل ShareActivity:
@@ -74,6 +75,8 @@ class _ShareHomeState extends State<_ShareHome> {
       _close();
       return;
     }
+    await SettingsStore.load();
+
     // طلب إذن الإشعارات (أندرويد 13+) لإظهار تقدم التحميل بالخلفية
     try {
       final st = await Permission.notification.status;
