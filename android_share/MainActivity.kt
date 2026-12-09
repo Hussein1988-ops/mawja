@@ -9,4 +9,9 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         DownloadBridge.register(flutterEngine, this)
     }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        DownloadBridge.unregister(flutterEngine)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
 }
