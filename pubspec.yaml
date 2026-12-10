@@ -28,6 +28,9 @@ dependencies:
   shared_preferences: ^2.3.2
   # المشغّل الداخلي Hu92player (فيديو + صوت)
   video_player: ^2.9.2
+  # تشغيل الصوت بالخلفية مع إشعار تحكم
+  just_audio: ^0.9.40
+  audio_service: ^0.18.15
 
 dev_dependencies:
   flutter_test:
