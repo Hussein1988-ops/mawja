@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:video_player/video_player.dart';
+import 'hu92_audio_screen.dart';
 import 'ui_kit.dart';
 
 /// عنصر في قائمة التشغيل
@@ -31,10 +32,14 @@ class Hu92Player extends StatefulWidget {
     required List<Hu92Item> items,
     int index = 0,
   }) {
+    // الصوت يمرّ عبر خدمة الخلفية (يكمل مع قفل الشاشة)، والفيديو بالمشغل المرئي
+    final audio = items.isNotEmpty && items[index].isAudio;
     return Navigator.of(context).push(
       MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => Hu92Player(items: items, index: index),
+        fullscreenDialog: !audio,
+        builder: (_) => audio
+            ? Hu92AudioScreen(items: items, index: index)
+            : Hu92Player(items: items, index: index),
       ),
     );
   }
@@ -107,10 +112,14 @@ class _Hu92PlayerState extends State<Hu92Player>
     await old?.dispose();
 
     try {
-      if (!File(_item.path).existsSync()) {
+      // content:// = ملف مفتوح من تطبيق آخر أو من منتقي الملفات (بدون نسخ)
+      final isContent = _item.path.startsWith('content://');
+      if (!isContent && !File(_item.path).existsSync()) {
         throw Exception('الملف غير موجود');
       }
-      final c = VideoPlayerController.file(File(_item.path));
+      final c = isContent
+          ? VideoPlayerController.contentUri(Uri.parse(_item.path))
+          : VideoPlayerController.file(File(_item.path));
       _c = c;
       await c.initialize();
       await c.setPlaybackSpeed(_speed);
@@ -313,7 +322,7 @@ class _Hu92PlayerState extends State<Hu92Player>
             width: 150,
             child: AnimatedBuilder(
               animation: _eq,
-              builder: (_, __) => CustomPaint(painter: _EqPainter(_eq.value)),
+              builder: (_, __) => CustomPaint(painter: Hu92EqPainter(_eq.value)),
             ),
           ),
           const SizedBox(height: 28),
@@ -604,9 +613,9 @@ class _Hu92PlayerState extends State<Hu92Player>
 }
 
 /// أعمدة متحركة تدل أن الصوت يعمل
-class _EqPainter extends CustomPainter {
+class Hu92EqPainter extends CustomPainter {
   final double t;
-  _EqPainter(this.t);
+  Hu92EqPainter(this.t);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -629,5 +638,5 @@ class _EqPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _EqPainter old) => old.t != t;
+  bool shouldRepaint(covariant Hu92EqPainter old) => old.t != t;
 }
