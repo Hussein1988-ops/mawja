@@ -1,6 +1,6 @@
 {
-  "version": "1.0.8",
-  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.8/mawja-v1.0.8.apk",
-  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.8/Mawja-Windows-v1.0.8.zip",
-  "notes": "تحويل الصوت إلى MP3، شاشة خيارات، قسما الجارية والمكتملة، وتوافق مع أحدث فلاتر."
+  "version": "1.0.9",
+  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.9/mawja-v1.0.9.apk",
+  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.9/Mawja-Windows-v1.0.9.zip",
+  "notes": "إصلاح تعليق التحميل على \"جاري التحضير\"، مكتبة تحميل Hu92 الخاصة بالتطبيق، مشغل داخلي Hu92player، وواجهة أبسط."
 }
