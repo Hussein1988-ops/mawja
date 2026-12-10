@@ -1,6 +1,6 @@
 {
-  "version": "1.0.7",
-  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.7/mawja-v1.0.7.apk",
-  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.7/Mawja-Windows-v1.0.7.zip",
-  "notes": "شاشة خيارات، قسما التحميلات (جارية ومكتملة مفصولة)، وتحويل الصوت إلى MP3."
+  "version": "1.0.8",
+  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.8/mawja-v1.0.8.apk",
+  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.8/Mawja-Windows-v1.0.8.zip",
+  "notes": "تحويل الصوت إلى MP3، شاشة خيارات، قسما الجارية والمكتملة، وتوافق مع أحدث فلاتر."
 }
