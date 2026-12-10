@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 import 'download_core.dart';
 import 'extractor_engine.dart';
 import 'settings_store.dart';
@@ -70,18 +69,18 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   }
 
   IconData _iconForHeight(int h) {
-    if (h >= 1080) return LucideIcons.tv;
-    if (h >= 720) return LucideIcons.video;
-    if (h >= 480) return LucideIcons.film;
-    return LucideIcons.smartphone;
+    if (h >= 1080) return AppIcons.tv;
+    if (h >= 720) return AppIcons.video;
+    if (h >= 480) return AppIcons.film;
+    return AppIcons.smartphone;
   }
 
   DownloadOption _toOption(MediaOption m) {
     IconData icon;
     if (m.type == 'audio') {
-      icon = LucideIcons.music;
+      icon = AppIcons.music;
     } else if (m.type == 'image') {
-      icon = LucideIcons.image;
+      icon = AppIcons.image;
     } else if (m.type == 'file') {
       icon = Icons.insert_drive_file_rounded;
     } else {
@@ -254,11 +253,11 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  _buildCategoryTab('فيديو', 'video', LucideIcons.video),
+                  _buildCategoryTab('فيديو', 'video', AppIcons.video),
                   const SizedBox(width: 6),
-                  _buildCategoryTab('صوت', 'audio', LucideIcons.music),
+                  _buildCategoryTab('صوت', 'audio', AppIcons.music),
                   const SizedBox(width: 6),
-                  _buildCategoryTab('صور', 'image', LucideIcons.image),
+                  _buildCategoryTab('صور', 'image', AppIcons.image),
                   const SizedBox(width: 6),
                   _buildCategoryTab(
                       'ملفات', 'file', Icons.insert_drive_file_rounded),
@@ -284,7 +283,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                 Center(
                   child: TextButton.icon(
                     onPressed: _fetchOptions,
-                    icon: const Icon(LucideIcons.refreshCw,
+                    icon: const Icon(AppIcons.refreshCw,
                         color: Color(0xFF00D2FF), size: 18),
                     label: const Text('إعادة المحاولة',
                         style: TextStyle(color: Color(0xFF00D2FF))),
@@ -356,7 +355,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                                   fontSize: 12, color: Colors.white60),
                             ),
                             trailing: const Icon(
-                              LucideIcons.downloadCloud,
+                              AppIcons.downloadCloud,
                               color: Color(0xFF00D2FF),
                             ),
                             onTap: () => _startDownload(item),

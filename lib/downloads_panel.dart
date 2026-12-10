@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 import 'package:open_filex/open_filex.dart';
 import 'download_core.dart';
 import 'ui_kit.dart';
@@ -24,13 +23,13 @@ class _DownloadsPanelState extends State<DownloadsPanel> {
   IconData _iconFor(String type) {
     switch (type) {
       case 'audio':
-        return LucideIcons.music;
+        return AppIcons.music;
       case 'image':
-        return LucideIcons.image;
+        return AppIcons.image;
       case 'file':
         return Icons.insert_drive_file_rounded;
       default:
-        return LucideIcons.video;
+        return AppIcons.video;
     }
   }
 
@@ -220,7 +219,7 @@ class _DownloadsPanelState extends State<DownloadsPanel> {
 
   Widget _activeList(List<DownloadRecord> list) {
     if (list.isEmpty) {
-      return _empty('لا توجد تحميلات جارية', LucideIcons.downloadCloud);
+      return _empty('لا توجد تحميلات جارية', AppIcons.downloadCloud);
     }
     return ListView.separated(
       itemCount: list.length,
@@ -372,7 +371,7 @@ class _DownloadsPanelState extends State<DownloadsPanel> {
                   ),
                 IconButton(
                   tooltip: 'فتح',
-                  icon: const Icon(LucideIcons.externalLink, color: kCyan),
+                  icon: const Icon(AppIcons.externalLink, color: kCyan),
                   onPressed: () async {
                     if (File(r.path).existsSync()) {
                       await OpenFilex.open(r.path);
