@@ -76,6 +76,7 @@ jobs:
               'android.permission.INTERNET',
               'android.permission.FOREGROUND_SERVICE',
               'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+              'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
               'android.permission.POST_NOTIFICATIONS',
               'android.permission.WAKE_LOCK',
           ]:
@@ -113,6 +114,26 @@ jobs:
                   android:foregroundServiceType="dataSync" />
               '''
               m = m.replace('</application>', svc + '</application>', 1)
+
+          if 'com.ryanheise.audioservice.AudioService' not in m:
+              aud = '''
+              <service
+                  android:name="com.ryanheise.audioservice.AudioService"
+                  android:foregroundServiceType="mediaPlayback"
+                  android:exported="true">
+                  <intent-filter>
+                      <action android:name="android.media.browse.MediaBrowserService" />
+                  </intent-filter>
+              </service>
+              <receiver
+                  android:name="com.ryanheise.audioservice.MediaButtonReceiver"
+                  android:exported="true">
+                  <intent-filter>
+                      <action android:name="android.intent.action.MEDIA_BUTTON" />
+                  </intent-filter>
+              </receiver>
+              '''
+              m = m.replace('</application>', aud + '</application>', 1)
 
           xml.dom.minidom.parseString(m.encode('utf-8'))
           open(p, 'w', encoding='utf-8').write(m)
