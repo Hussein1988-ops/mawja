@@ -276,3 +276,21 @@ class _BobbingWidgetState extends State<BobbingWidget>
     );
   }
 }
+
+/// أيقونات التطبيق (Material) — بديل مكتبة lucide_icons التي لا تعمل مع فلاتر الحديث
+class AppIcons {
+  static const IconData arrowLeftCircle = Icons.arrow_circle_left_rounded;
+  static const IconData download = Icons.download_rounded;
+  static const IconData downloadCloud = Icons.cloud_download_rounded;
+  static const IconData externalLink = Icons.open_in_new_rounded;
+  static const IconData film = Icons.movie_rounded;
+  static const IconData image = Icons.image_rounded;
+  static const IconData link = Icons.link_rounded;
+  static const IconData music = Icons.music_note_rounded;
+  static const IconData refreshCw = Icons.refresh_rounded;
+  static const IconData share2 = Icons.share_rounded;
+  static const IconData smartphone = Icons.smartphone_rounded;
+  static const IconData sparkles = Icons.auto_awesome_rounded;
+  static const IconData tv = Icons.tv_rounded;
+  static const IconData video = Icons.videocam_rounded;
+}
