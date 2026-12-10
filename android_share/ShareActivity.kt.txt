@@ -42,4 +42,9 @@ class ShareActivity : FlutterActivity() {
         val i = intent ?: return null
         return i.getStringExtra(Intent.EXTRA_TEXT)
     }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        DownloadBridge.unregister(flutterEngine)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
 }

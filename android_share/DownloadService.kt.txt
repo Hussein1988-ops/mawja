@@ -219,10 +219,16 @@ class DownloadService : Service() {
                 cancelIntent(id)
             )
         nm.notify(JOB_BASE + id, b.build())
+        DownloadBridge.dispatch(
+            hashMapOf("id" to id, "state" to "progress", "pct" to pct, "text" to text)
+        )
     }
 
     private fun finishJob(id: Int, state: String, name: String, reason: String) {
         nm.cancel(JOB_BASE + id)
+        DownloadBridge.dispatch(
+            hashMapOf("id" to id, "state" to state, "reason" to reason, "name" to name)
+        )
         val title = titles.remove(id) ?: name
         if (state == "done") {
             val n = newBuilder(CH_DONE)
