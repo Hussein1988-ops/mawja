@@ -38,8 +38,9 @@ jobs:
       - name: Add Android native code (share panel + background downloads)
         run: |
           GRADLE=android/app/build.gradle
-          if [ -f android/app/build.gradle.kts ]; then GRADLE=android/app/build.gradle.kts; fi
-          NS=$(grep -E "namespace" "$GRADLE" | head -1 | sed -E "s/.*[\"']([^\"']+)[\"'].*/\1/")
+          [ -f android/app/build.gradle.kts ] && GRADLE=android/app/build.gradle.kts
+          echo "Gradle file: $GRADLE"
+          NS=$(grep -E "namespace" $GRADLE | head -1 | sed -E "s/.*[\"']([^\"']+)[\"'].*/\1/")
           echo "App namespace: $NS"
           [ -n "$NS" ] || { echo "namespace not found"; exit 1; }
           mkdir -p android/app/src/main/kotlin
@@ -151,26 +152,35 @@ jobs:
           PY
             # مكتبة التحويل تتطلب أندرويد 7 (API 24) فما فوق
             GRADLE=android/app/build.gradle
-            if [ -f android/app/build.gradle.kts ]; then GRADLE=android/app/build.gradle.kts; fi
-            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' "$GRADLE"
-            grep -n "minSdk" "$GRADLE" || true
-            echo "MP3 converter enabled"
+            [ -f android/app/build.gradle.kts ] && GRADLE=android/app/build.gradle.kts
+            sed -i -E 's/minSdk(Version)?[[:space:]]*=?[[:space:]]*flutter\.minSdkVersion/minSdk = 24/' $GRADLE
+            grep -n "minSdk" $GRADLE || true
+            # تأكد أن المكتبة تُحل مع نسخة فلاتر الحالية، وإلا نرجع للنسخة بدون تحويل
+            if flutter pub get > /tmp/pubget.log 2>&1; then
+              echo "MP3 converter enabled"
+            else
+              echo "::warning::MP3 package could not be resolved - building without MP3 conversion"
+              tail -15 /tmp/pubget.log
+              cp /tmp/mp3_stub.dart lib/mp3_converter.dart
+              cp /tmp/pubspec.bak pubspec.yaml
+            fi
           else
             echo "mp3_converter_android.dart.txt not found - building without MP3 conversion"
             cp /tmp/mp3_stub.dart lib/mp3_converter.dart
           fi
 
+      - name: Patch Gradle (compileSdk 37 for receive_sharing_intent)
+        run: |
+          GRADLE=android/app/build.gradle
+          [ -f android/app/build.gradle.kts ] && GRADLE=android/app/build.gradle.kts
+          sed -i -E 's/compileSdk(Version)?[[:space:]]*=?[[:space:]]*flutter\.compileSdkVersion/compileSdk = 37/' $GRADLE
+          grep -n "compileSdk" $GRADLE || true
+
       - name: Fix Java/Kotlin target mismatch (receive_sharing_intent)
         run: echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
 
       - name: Install dependencies
-        run: |
-          if ! flutter pub get; then
-            echo "::warning::pub get failed - building without MP3 converter"
-            cp /tmp/mp3_stub.dart lib/mp3_converter.dart
-            cp /tmp/pubspec.bak pubspec.yaml
-            flutter pub get
-          fi
+        run: flutter pub get
 
       - name: Generate app icons
         run: dart run flutter_launcher_icons
