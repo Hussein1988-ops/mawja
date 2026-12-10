@@ -8,7 +8,6 @@ import 'package:dio/dio.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'download_core.dart';
@@ -275,7 +274,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: Row(
           children: [
-            const Icon(LucideIcons.sparkles, color: kCyan),
+            const Icon(AppIcons.sparkles, color: kCyan),
             const SizedBox(width: 10),
             Text('تحديث جديد ($newVersion)',
                 style: const TextStyle(fontSize: 18)),
@@ -295,7 +294,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10)),
             ),
-            icon: const Icon(LucideIcons.download, size: 18),
+            icon: const Icon(AppIcons.download, size: 18),
             label: const Text('تحميل التحديث',
                 style: TextStyle(fontWeight: FontWeight.bold)),
             onPressed: () {
@@ -325,7 +324,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
                 title: Row(
                   children: [
-                    const Icon(LucideIcons.sparkles, color: Color(0xFF00D2FF)),
+                    const Icon(AppIcons.sparkles, color: Color(0xFF00D2FF)),
                     const SizedBox(width: 10),
                     Text('تحديث جديد ($newVersion)', style: const TextStyle(fontSize: 18)),
                   ],
@@ -365,7 +364,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         foregroundColor: Colors.black,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      icon: const Icon(LucideIcons.download, size: 18),
+                      icon: const Icon(AppIcons.download, size: 18),
                       label: const Text('تحديث الآن', style: TextStyle(fontWeight: FontWeight.bold)),
                       onPressed: () async {
                         setDialogState(() => isDownloading = true);
@@ -468,7 +467,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           children: [
             PulseWidget(
               child: Icon(
-                _isMobile ? LucideIcons.share2 : LucideIcons.link,
+                _isMobile ? AppIcons.share2 : AppIcons.link,
                 color: kCyan,
                 size: 30,
               ),
@@ -494,14 +493,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         spacing: 8,
         runSpacing: 8,
         children: [
-          _chip('يوتيوب', LucideIcons.video, 0),
-          _chip('فيسبوك', LucideIcons.video, 1),
-          _chip('تيك توك', LucideIcons.video, 2),
-          _chip('X / تويتر', LucideIcons.video, 3),
-          _chip('فيميو', LucideIcons.video, 4),
-          _chip('تيليجرام', LucideIcons.video, 5),
-          _chip('صوت MP3', LucideIcons.music, 6),
-          _chip('صور', LucideIcons.image, 7),
+          _chip('يوتيوب', AppIcons.video, 0),
+          _chip('فيسبوك', AppIcons.video, 1),
+          _chip('تيك توك', AppIcons.video, 2),
+          _chip('X / تويتر', AppIcons.video, 3),
+          _chip('فيميو', AppIcons.video, 4),
+          _chip('تيليجرام', AppIcons.video, 5),
+          _chip('صوت MP3', AppIcons.music, 6),
+          _chip('صور', AppIcons.image, 7),
           _chip('ملفات وبرامج', Icons.insert_drive_file_rounded, 8),
         ],
       ),
@@ -536,7 +535,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
             filled: true,
             fillColor: kCard,
-            prefixIcon: const Icon(LucideIcons.link, color: kCyan),
+            prefixIcon: const Icon(AppIcons.link, color: kCyan),
             suffixIcon: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -548,7 +547,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 IconButton(
                   tooltip: 'ابدأ',
-                  icon: const Icon(LucideIcons.arrowLeftCircle, color: kCyan),
+                  icon: const Icon(AppIcons.arrowLeftCircle, color: kCyan),
                   onPressed: () => _openDownloadSheet(_urlController.text),
                 ),
               ],
@@ -613,7 +612,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     child:
                         CircularProgressIndicator(strokeWidth: 2, color: kCyan),
                   )
-                : const Icon(LucideIcons.refreshCw, size: 20, color: kCyan),
+                : const Icon(AppIcons.refreshCw, size: 20, color: kCyan),
           ),
           IconButton(
             tooltip: 'خيارات البرنامج',
