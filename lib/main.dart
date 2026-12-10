@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -14,7 +15,7 @@ import 'download_core.dart';
 import 'download_sheet.dart';
 import 'download_worker.dart';
 import 'downloads_panel.dart';
-import 'settings_screen.dart';
+import 'hu92_dl.dart';
 import 'settings_store.dart';
 import 'share_app.dart';
 import 'splash_screen.dart';
@@ -34,7 +35,14 @@ void shareMain() {
 @pragma('vm:entry-point')
 void downloadMain() {
   WidgetsFlutterBinding.ensureInitialized();
-  DownloadWorker.start();
+  // محرك الخدمة لا يسجّل الإضافات تلقائياً: نفعّل تسجيل إضافات Dart هنا
+  DartPluginRegistrant.ensureInitialized();
+  // أي خطأ غير ممسوك داخل الخدمة يُسجَّل بدل أن يختفي بصمت
+  runZonedGuarded(() {
+    DownloadWorker.start();
+  }, (e, st) {
+    Hu92Log.write('/storage/emulated/0/Download/Mawja', 'worker zone', e, st);
+  });
 }
 
 class MawjaApp extends StatelessWidget {
@@ -189,17 +197,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     setState(() => _urlController.text = text);
-  }
-
-  void _openSettings() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => SettingsScreen(
-          appVersion: _appVersion,
-          onCheckUpdate: _checkForUpdates,
-        ),
-      ),
-    );
   }
 
   bool _isNewer(String a, String b) {
@@ -420,93 +417,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Widget _chip(String label, IconData icon, int i) {
-    return FadeSlideIn(
-      index: i,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: kCard,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white10),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: kCyan),
-            const SizedBox(width: 6),
-            Text(label,
-                style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTipCard() {
-    final String tip = _isMobile
-        ? 'اضغط "مشاركة" من يوتيوب أو فيسبوك أو أي تطبيق واختر (موجة) لتظهر لك لوحة صغيرة فوق التطبيق بخيارات الفيديو والصوت والصور فوراً!'
-        : 'الصق رابط الفيديو أو الملف أو البرنامج في الخانة بالأسفل ثم اضغط السهم لتظهر لك خيارات التحميل.';
-
-    return FadeSlideIn(
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [
-              Color.fromRGBO(0, 210, 255, 0.15),
-              Color.fromRGBO(58, 123, 213, 0.05),
-            ],
-            begin: Alignment.topRight,
-            end: Alignment.bottomLeft,
-          ),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color.fromRGBO(0, 210, 255, 0.3)),
-        ),
-        child: Row(
-          children: [
-            PulseWidget(
-              child: Icon(
-                _isMobile ? AppIcons.share2 : AppIcons.link,
-                color: kCyan,
-                size: 30,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Text(
-                tip,
-                style: const TextStyle(
-                    fontSize: 13, height: 1.5, color: Colors.white),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildChips() {
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          _chip('يوتيوب', AppIcons.video, 0),
-          _chip('فيسبوك', AppIcons.video, 1),
-          _chip('تيك توك', AppIcons.video, 2),
-          _chip('X / تويتر', AppIcons.video, 3),
-          _chip('فيميو', AppIcons.video, 4),
-          _chip('تيليجرام', AppIcons.video, 5),
-          _chip('صوت MP3', AppIcons.music, 6),
-          _chip('صور', AppIcons.image, 7),
-          _chip('ملفات وبرامج', Icons.insert_drive_file_rounded, 8),
-        ],
-      ),
-    );
-  }
-
   Widget _buildInput() {
     final bool focused = _focus.hasFocus;
     return FadeSlideIn(
@@ -614,11 +524,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   )
                 : const Icon(AppIcons.refreshCw, size: 20, color: kCyan),
           ),
-          IconButton(
-            tooltip: 'خيارات البرنامج',
-            onPressed: _openSettings,
-            icon: const Icon(Icons.settings_rounded, color: Colors.white70),
-          ),
           const SizedBox(width: 6),
         ],
       ),
@@ -632,27 +537,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 padding: const EdgeInsets.all(18.0),
                 child: Column(
                   children: [
-                    // الإرشادات والرقاقات تظهر فقط عندما لا توجد تحميلات (لتوفير المساحة)
-                    ValueListenableBuilder<List<DownloadRecord>>(
-                      valueListenable: DownloadsStore.records,
-                      builder: (context, list, _) {
-                        return AnimatedSize(
-                          duration: const Duration(milliseconds: 300),
-                          curve: Curves.easeOut,
-                          alignment: Alignment.topCenter,
-                          child: list.isEmpty
-                              ? Column(
-                                  children: [
-                                    _buildTipCard(),
-                                    const SizedBox(height: 14),
-                                    _buildChips(),
-                                    const SizedBox(height: 14),
-                                  ],
-                                )
-                              : const SizedBox(width: double.infinity),
-                        );
-                      },
-                    ),
                     _buildInput(),
                     const SizedBox(height: 14),
                     Expanded(child: DownloadsPanel(onMessage: _showSnackBar)),

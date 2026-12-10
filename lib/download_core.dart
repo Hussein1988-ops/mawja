@@ -66,13 +66,20 @@ Future<String> getDownloadDirectory() async {
 /// يمنع استبدال ملف موجود: يضيف _1 _2 ... للاسم
 String uniquePath(String folder, String name) {
   final sep = Platform.pathSeparator;
+  // مسارات تحميلات ما زالت جارية (لم يُنشأ ملفها بعد) تُعتبر محجوزة
+  final reserved = DownloadsStore.records.value
+      .where((r) => r.state != 'failed')
+      .map((r) => r.path)
+      .toSet();
+  bool taken(String p) => File(p).existsSync() || reserved.contains(p);
+
   final first = '$folder$sep$name';
-  if (!File(first).existsSync()) return first;
+  if (!taken(first)) return first;
   final dot = name.lastIndexOf('.');
   final base = dot > 0 ? name.substring(0, dot) : name;
   final ext = dot > 0 ? name.substring(dot) : '';
   var i = 1;
-  while (File('$folder$sep${base}_$i$ext').existsSync()) {
+  while (taken('$folder$sep${base}_$i$ext')) {
     i++;
   }
   return '$folder$sep${base}_$i$ext';
@@ -208,13 +215,13 @@ class DownloadsStore {
     reconcile();
   }
 
-  static bool _hasFreshPart(String path) {
+  static bool _hasFreshPart(String path, int id) {
     final names = <String>[
-      '$path.part',
-      '$path.v.part',
-      '$path.a.part',
-      '$path.src.m4a',
-      '$path.part.mp3',
+      '$path.$id.part',
+      '$path.$id.v.part',
+      '$path.$id.a.part',
+      '$path.$id.src.m4a',
+      '$path.$id.mp3.part',
     ];
     final now = DateTime.now();
     for (final n in names) {
@@ -248,7 +255,7 @@ class DownloadsStore {
         r.state = 'done';
         r.progress = 1;
         out.add(r);
-      } else if (_hasFreshPart(r.path) || now - r.time < 30000) {
+      } else if (_hasFreshPart(r.path, r.id) || now - r.time < 30000) {
         out.add(r);
       }
     }
@@ -374,6 +381,9 @@ class BackgroundDownloads {
     String? videoUrl,
     int? tag,
     int? audioTag,
+    String? audioUrl,
+    int size = 0,
+    int audioSize = 0,
     bool toMp3 = false,
     int mp3Bitrate = 192,
   }) async {
@@ -390,6 +400,9 @@ class BackgroundDownloads {
       'id': id,
       'kind': kind,
       'url': url,
+      'audioUrl': audioUrl,
+      'size': size,
+      'audioSize': audioSize,
       'videoUrl': videoUrl,
       'tag': tag,
       'audioTag': audioTag,

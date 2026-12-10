@@ -161,9 +161,20 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
         final int? audioTag = option.mergeAudio != null
             ? ExtractorEngine.streamTag(option.mergeAudio!)
             : null;
+        final String? audioUrl = option.mergeAudio != null
+            ? ExtractorEngine.streamUrl(option.mergeAudio!)
+            : null;
+        final int size =
+            option.source != null ? ExtractorEngine.streamSize(option.source!) : 0;
+        final int audioSize = option.mergeAudio != null
+            ? ExtractorEngine.streamSize(option.mergeAudio!)
+            : 0;
         final ok = await BackgroundDownloads.enqueue(
           kind: tag == null ? 'http' : (audioTag != null ? 'yt_merge' : 'yt'),
           audioTag: audioTag,
+          audioUrl: audioUrl,
+          size: size,
+          audioSize: audioSize,
           toMp3: option.toMp3,
           mp3Bitrate: SettingsStore.mp3Bitrate,
           url: option.url,

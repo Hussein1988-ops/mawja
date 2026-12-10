@@ -3,14 +3,18 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'extractor_engine.dart';
+import 'hu92_dl.dart';
 import 'mp3_converter.dart';
 
 /// يعمل داخل خدمة الأندرويد (DownloadService) حتى لو أُغلقت اللوحة أو التطبيق.
 /// يستقبل المهام من الكود الأصلي ويرسل التقدم للإشعارات.
-/// أثناء التحميل يُكتب الملف باسم مؤقت (.part) ثم يُعاد تسميته عند الاكتمال.
+///
+/// التغيير الجوهري: الواجهة تستخرج رابط الستريم مرة واحدة، والخدمة تحمّله
+/// مباشرة بمكتبة Hu92 DL بدل إعادة تحليل صفحة يوتيوب داخل محرك الخلفية
+/// (وهو ما كان يعلّق التحميل على "جاري التحضير..." ثم يفشل).
+/// إن فشل الرابط المباشر نرجع تلقائياً لمكتبة يوتيوب كخطة بديلة.
 class DownloadWorker {
   static const MethodChannel _ch = MethodChannel('mawja/dl_service');
-  static final Map<int, CancelToken> _tokens = {};
   static final Set<int> _cancelled = {};
 
   static Future<void> start() async {
@@ -21,7 +25,6 @@ class DownloadWorker {
       } else if (call.method == 'cancel') {
         final id = call.arguments as int;
         _cancelled.add(id);
-        _tokens[id]?.cancel();
       }
       return null;
     });
@@ -30,7 +33,9 @@ class DownloadWorker {
 
   static String _mb(int bytes) => '${(bytes / 1048576).toStringAsFixed(1)} MB';
 
+  /// سبب الفشل بصيغة يفهمها المستخدم (مع نوع الخطأ للأخطاء غير المتوقعة)
   static String _reason(Object e) {
+    if (e is Hu92Exception) return e.message;
     if (e is DioException) {
       final code = e.response?.statusCode;
       if (code != null) return 'خطأ $code';
@@ -41,8 +46,8 @@ class DownloadWorker {
       }
       return 'خطأ شبكة';
     }
-    final t = e.toString();
-    return t.length > 60 ? t.substring(0, 60) : t;
+    final t = '${e.runtimeType}: $e';
+    return t.length > 80 ? t.substring(0, 80) : t;
   }
 
   static Future<void> _deleteQuiet(String path) async {
@@ -50,6 +55,92 @@ class DownloadWorker {
       final f = File(path);
       if (await f.exists()) await f.delete();
     } catch (_) {}
+  }
+
+  /// يحمّل ستريماً واحداً: الرابط المباشر أولاً ثم مكتبة يوتيوب كبديل
+  static Future<void> _fetch({
+    required String? url,
+    required int size,
+    required int? tag,
+    required String? videoUrl,
+    required String dest,
+    required String logDir,
+    required void Function(int received, int total) onProgress,
+    required bool Function() isCancelled,
+  }) async {
+    final canFallback = tag != null && videoUrl != null && videoUrl.isNotEmpty;
+
+    if (url != null && url.isNotEmpty) {
+      try {
+        await Hu92Downloader.download(
+          url: url,
+          savePath: dest,
+          knownSize: size,
+          onProgress: onProgress,
+          isCancelled: isCancelled,
+        );
+        return;
+      } on Hu92Cancelled {
+        throw const DownloadCancelled();
+      } catch (e, st) {
+        await Hu92Log.write(logDir, 'Hu92 direct download failed', e, st);
+        if (!canFallback) {
+          // ملف عادي: محاولة أخيرة بـ Dio البسيط
+          await _deleteQuiet(dest);
+          await _plainDio(url, dest, onProgress, isCancelled, logDir, e);
+          return;
+        }
+      }
+    }
+
+    if (canFallback) {
+      await _deleteQuiet(dest);
+      try {
+        await ExtractorEngine.downloadYoutubeByTag(
+          videoUrl,
+          tag,
+          dest,
+          onProgress: onProgress,
+          isCancelled: isCancelled,
+        );
+      } catch (e, st) {
+        if (e is! DownloadCancelled) {
+          await Hu92Log.write(logDir, 'YouTube library fallback failed', e, st);
+        }
+        rethrow;
+      }
+      return;
+    }
+    throw const Hu92Exception('لا يوجد رابط صالح للتحميل');
+  }
+
+  static Future<void> _plainDio(
+    String url,
+    String dest,
+    void Function(int, int) onProgress,
+    bool Function() isCancelled,
+    String logDir,
+    Object firstError,
+  ) async {
+    final token = CancelToken();
+    final timer = Stream.periodic(const Duration(milliseconds: 400)).listen((_) {
+      if (isCancelled() && !token.isCancelled) token.cancel('user');
+    });
+    try {
+      await Dio().download(
+        url,
+        dest,
+        cancelToken: token,
+        options: Options(headers: Hu92Headers.forUrl(url)),
+        onReceiveProgress: onProgress,
+      );
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) throw const DownloadCancelled();
+      // نُظهر السبب الأول لأنه الأقرب للمشكلة الحقيقية
+      throw firstError;
+    } finally {
+      await timer.cancel();
+    }
   }
 
   static Future<void> _run(Map<String, dynamic> job) async {
@@ -60,15 +151,24 @@ class DownloadWorker {
     final String kind = (job['kind'] ?? 'http') as String;
     final bool toMp3 = job['toMp3'] == true;
     final int mp3Bitrate = (job['mp3Bitrate'] as num?)?.toInt() ?? 192;
+    final String? url = job['url'] as String?;
+    final String? audioUrl = job['audioUrl'] as String?;
+    final String? videoUrl = job['videoUrl'] as String?;
+    final int size = (job['size'] as num?)?.toInt() ?? 0;
+    final int audioSize = (job['audioSize'] as num?)?.toInt() ?? 0;
+    final int? tag = (job['tag'] as num?)?.toInt();
+    final int? audioTag = (job['audioTag'] as num?)?.toInt();
+    final String logDir = File(path).parent.path;
 
-    // ملفات مؤقتة (تُحذف دائماً في النهاية)
-    final String partPath = '$path.part';
-    final String vPath = '$path.v.part';
-    final String aPath = '$path.a.part';
-    final String srcPath = '$path.src.m4a';
-    final String mp3Part = '$path.part.mp3';
+    // ملفات مؤقتة خاصة بهذه المهمة (رقم المهمة يمنع تعارض مهمتين بنفس الاسم)
+    final String partPath = '$path.$id.part';
+    final String vPath = '$path.$id.v.part';
+    final String aPath = '$path.$id.a.part';
+    final String srcPath = '$path.$id.src.m4a';
+    final String mp3Part = '$path.$id.mp3.part';
 
     final sw = Stopwatch()..start();
+    bool isCancelled() => _cancelled.contains(id);
 
     void send(int pct, String text, {bool force = false}) {
       if (!force && sw.elapsedMilliseconds < 700) return;
@@ -100,86 +200,108 @@ class DownloadWorker {
       if (kind == 'yt' && toMp3) {
         // يوتيوب → m4a مؤقت → تحويل إلى MP3
         if (!Mp3Converter.supported) {
-          throw Exception('التحويل إلى MP3 غير متاح');
+          throw const Hu92Exception('التحويل إلى MP3 غير متاح على هذا الجهاز');
         }
-        await ExtractorEngine.downloadYoutubeByTag(
-          job['videoUrl'] as String,
-          job['tag'] as int,
-          srcPath,
+        await _fetch(
+          url: url,
+          size: size,
+          tag: tag,
+          videoUrl: videoUrl,
+          dest: srcPath,
+          logDir: logDir,
           onProgress: (r, t) => stage(0, 80, 'تحميل الصوت', r, t),
-          isCancelled: () => _cancelled.contains(id),
+          isCancelled: isCancelled,
         );
+        if (isCancelled()) throw const DownloadCancelled();
         send(80, 'جاري التحويل إلى MP3...', force: true);
-        final ok = await Mp3Converter.convert(
-          inputPath: srcPath,
-          outputPath: mp3Part,
-          bitrateKbps: mp3Bitrate,
-          onProgress: (p) {
-            final pct = 80 + (p * 19).round();
-            send(pct.clamp(80, 99).toInt(), 'جاري التحويل إلى MP3...');
-          },
-          isCancelled: () => _cancelled.contains(id),
-        );
-        if (_cancelled.contains(id)) throw const DownloadCancelled();
-        if (!ok) throw Exception('فشل التحويل إلى MP3');
+        bool ok;
+        try {
+          ok = await Mp3Converter.convert(
+            inputPath: srcPath,
+            outputPath: mp3Part,
+            bitrateKbps: mp3Bitrate,
+            onProgress: (p) {
+              final pct = 80 + (p * 19).round();
+              send(pct.clamp(80, 99).toInt(), 'جاري التحويل إلى MP3...');
+            },
+            isCancelled: isCancelled,
+          );
+        } catch (e, st) {
+          await Hu92Log.write(logDir, 'MP3 conversion crashed', e, st);
+          throw Hu92Exception('فشل التحويل إلى MP3 (${e.runtimeType})');
+        }
+        if (isCancelled()) throw const DownloadCancelled();
+        if (!ok) throw const Hu92Exception('فشل التحويل إلى MP3');
         await File(mp3Part).rename(path);
       } else if (kind == 'yt_merge') {
         // جودة عالية: فيديو + صوت منفصلان ثم دمج بدون إعادة ترميز
-        await ExtractorEngine.downloadYoutubeByTag(
-          job['videoUrl'] as String,
-          job['tag'] as int,
-          vPath,
+        await _fetch(
+          url: url,
+          size: size,
+          tag: tag,
+          videoUrl: videoUrl,
+          dest: vPath,
+          logDir: logDir,
           onProgress: (r, t) => stage(0, 85, 'الفيديو', r, t),
-          isCancelled: () => _cancelled.contains(id),
+          isCancelled: isCancelled,
         );
-        await ExtractorEngine.downloadYoutubeByTag(
-          job['videoUrl'] as String,
-          job['audioTag'] as int,
-          aPath,
+        await _fetch(
+          url: audioUrl,
+          size: audioSize,
+          tag: audioTag,
+          videoUrl: videoUrl,
+          dest: aPath,
+          logDir: logDir,
           onProgress: (r, t) => stage(85, 12, 'الصوت', r, t),
-          isCancelled: () => _cancelled.contains(id),
+          isCancelled: isCancelled,
         );
+        if (isCancelled()) throw const DownloadCancelled();
         send(98, 'جاري دمج الصوت والفيديو...', force: true);
         final ok = await _ch.invokeMethod<bool>(
             'mux', {'video': vPath, 'audio': aPath, 'out': partPath});
-        if (ok != true) throw Exception('فشل دمج الصوت والفيديو');
+        if (ok != true) throw const Hu92Exception('فشل دمج الصوت والفيديو');
         await File(partPath).rename(path);
       } else if (kind == 'yt') {
-        await ExtractorEngine.downloadYoutubeByTag(
-          job['videoUrl'] as String,
-          job['tag'] as int,
-          partPath,
+        await _fetch(
+          url: url,
+          size: size,
+          tag: tag,
+          videoUrl: videoUrl,
+          dest: partPath,
+          logDir: logDir,
           onProgress: progress,
-          isCancelled: () => _cancelled.contains(id),
+          isCancelled: isCancelled,
         );
         await File(partPath).rename(path);
       } else {
-        final token = CancelToken();
-        _tokens[id] = token;
-        await Dio().download(
-          job['url'] as String,
-          partPath,
-          cancelToken: token,
-          options: Options(headers: {
-            'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            'Accept': '*/*',
-          }),
-          onReceiveProgress: progress,
+        // ملف عادي / صورة / فيديو مباشر من موقع
+        await _fetch(
+          url: url,
+          size: 0,
+          tag: null,
+          videoUrl: null,
+          dest: partPath,
+          logDir: logDir,
+          onProgress: progress,
+          isCancelled: isCancelled,
         );
         await File(partPath).rename(path);
       }
 
-      final size = await File(path).length();
-      if ((type == 'video' || type == 'audio') && size < 5000) {
-        throw Exception('الملف المستلم غير صالح');
+      final fsize = await File(path).length();
+      if ((type == 'video' || type == 'audio') && fsize < 5000) {
+        throw const Hu92Exception('الملف المستلم غير صالح');
       }
       await _ch.invokeMethod(
           'finish', {'id': id, 'state': 'done', 'name': name, 'path': path});
-    } catch (e) {
+    } catch (e, st) {
       final cancelled = _cancelled.contains(id) ||
           e is DownloadCancelled ||
+          e is Hu92Cancelled ||
           (e is DioException && CancelToken.isCancel(e));
+      if (!cancelled) {
+        await Hu92Log.write(logDir, 'Job $id ($kind) failed', e, st);
+      }
       // الاسم النهائي لم يكن موجوداً قبل المهمة، فحذفه عند الفشل آمن
       await _deleteQuiet(path);
       await _ch.invokeMethod('finish', {
@@ -194,7 +316,6 @@ class DownloadWorker {
       await _deleteQuiet(aPath);
       await _deleteQuiet(srcPath);
       await _deleteQuiet(mp3Part);
-      _tokens.remove(id);
       _cancelled.remove(id);
     }
   }

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'download_core.dart';
+import 'hu92_player.dart';
 import 'ui_kit.dart';
 
 /// قسمان: "جارية" و"المكتملة" (والمكتملة مفصولة: فيديو / صوت / صور / ملفات)
@@ -292,6 +293,31 @@ class _DownloadsPanelState extends State<DownloadsPanel> {
   }
 
   // ---------------------- مكتملة ----------------------
+  /// فيديو وصوت → المشغل الداخلي Hu92player، والباقي → التطبيق الافتراضي
+  Future<void> _openRecord(DownloadRecord r, List<DownloadRecord> list) async {
+    if (!File(r.path).existsSync()) {
+      widget.onMessage('الملف غير موجود في المسار المحدد.');
+      DownloadsStore.reconcile();
+      return;
+    }
+    if (r.type == 'video' || r.type == 'audio') {
+      final playable = list
+          .where((x) => x.type == r.type && File(x.path).existsSync())
+          .toList();
+      final items = playable
+          .map((x) => Hu92Item(
+                path: x.path,
+                title: x.name,
+                isAudio: x.type == 'audio',
+              ))
+          .toList();
+      final idx = playable.indexWhere((x) => x.id == r.id);
+      await Hu92Player.open(context, items: items, index: idx < 0 ? 0 : idx);
+    } else {
+      await OpenFilex.open(r.path);
+    }
+  }
+
   Future<void> _confirmDelete(DownloadRecord r) async {
     final choice = await showDialog<String>(
       context: context,
@@ -370,16 +396,13 @@ class _DownloadsPanelState extends State<DownloadsPanel> {
                     onPressed: () => showInFolder(r.path),
                   ),
                 IconButton(
-                  tooltip: 'فتح',
-                  icon: const Icon(AppIcons.externalLink, color: kCyan),
-                  onPressed: () async {
-                    if (File(r.path).existsSync()) {
-                      await OpenFilex.open(r.path);
-                    } else {
-                      widget.onMessage('الملف غير موجود في المسار المحدد.');
-                      DownloadsStore.reconcile();
-                    }
-                  },
+                  tooltip: r.type == 'video' || r.type == 'audio' ? 'تشغيل' : 'فتح',
+                  icon: Icon(
+                      r.type == 'video' || r.type == 'audio'
+                          ? Icons.play_circle_fill_rounded
+                          : AppIcons.externalLink,
+                      color: kCyan),
+                  onPressed: () => _openRecord(r, list),
                 ),
                 IconButton(
                   tooltip: 'حذف',

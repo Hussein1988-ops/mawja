@@ -138,6 +138,14 @@ class ExtractorEngine {
   static int? streamTag(Object source) =>
       source is StreamInfo ? source.tag : null;
 
+  /// الرابط المباشر للستريم (يُحلَّل مرة واحدة في الواجهة ثم تُحمّله الخدمة مباشرة)
+  static String? streamUrl(Object source) =>
+      source is StreamInfo ? source.url.toString() : null;
+
+  /// حجم الستريم بالبايت (0 إذا غير معروف)
+  static int streamSize(Object source) =>
+      source is StreamInfo ? source.size.totalBytes : 0;
+
   /// تحميل ستريم يوتيوب بالرقم (tag) من رابط الفيديو (يعمل داخل خدمة الخلفية)
   static Future<void> downloadYoutubeByTag(
     String videoUrl,
@@ -149,8 +157,9 @@ class ExtractorEngine {
     final yt = YoutubeExplode();
     IOSink? sink;
     try {
-      final manifest =
-          await yt.videos.streamsClient.getManifest(VideoId(videoUrl));
+      final manifest = await yt.videos.streamsClient
+          .getManifest(VideoId(videoUrl))
+          .timeout(const Duration(seconds: 45));
       StreamInfo? info;
       for (final s in manifest.streams) {
         if (s.tag == tag) {
