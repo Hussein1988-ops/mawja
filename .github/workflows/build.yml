@@ -32,6 +32,12 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Verify FFmpeg & FFprobe in build runner
+        run: |
+          which ffmpeg ffprobe || true
+          ffmpeg -version | head -n 2 || true
+          ffprobe -version | head -n 2 || true
+
       - name: Generate missing Android files
         run: flutter create --platforms=android .
 
@@ -83,7 +89,6 @@ jobs:
               ensure_perm(perm)
 
           if '.ShareActivity' not in m:
-              # MainActivity يجب ألا يستقبل المشاركة: نحذف أي intent-filter فيه SEND
               pat = re.compile(r'[ \t]*<intent-filter[^>]*>(?:(?!</intent-filter>).)*?android\.intent\.action\.SEND(?:_MULTIPLE)?(?:(?!</intent-filter>).)*?</intent-filter>[ \t]*\n?', re.S)
               m = pat.sub('', m)
               share = '''
@@ -141,15 +146,20 @@ jobs:
           print(m)
           PY
 
-      - name: Add MP3 converter (Android only, optional)
+      - name: Add Mawja Audio Support & Multi-Format Converter (Android)
         run: |
-          # نسخة احتياطية بدون تحويل (تُستخدم تلقائياً لو فشل البناء مع مكتبة التحويل)
+          cp pubspec.yaml /tmp/pubspec.bak
+          mkdir -p lib
           cat > /tmp/mp3_stub.dart <<'EOF'
           class Mp3Converter {
             static bool get supported => false;
+            static Future> probeCapabilities({
+              String? sampleInputPath,
+            }) async => {'ffmpeg_lame_bridge': false};
             static Future<bool> convert({
               required String inputPath,
               required String outputPath,
+              String targetFormat = 'mp3',
               int bitrateKbps = 192,
               void Function(double progress)? onProgress,
               bool Function()? isCancelled,
@@ -158,10 +168,11 @@ jobs:
             }
           }
           EOF
-          cp pubspec.yaml /tmp/pubspec.bak
+
           MP3SRC=""
           [ -f android_share/mp3_converter_android.dart.txt ] && MP3SRC="android_share/mp3_converter_android.dart.txt"
           [ -z "$MP3SRC" ] && [ -f android_share/mp3_converter_android.dart ] && MP3SRC="android_share/mp3_converter_android.dart"
+
           if [ -n "$MP3SRC" ]; then
             cp "$MP3SRC" lib/mp3_converter.dart
             python3 - <<'PY'
@@ -171,22 +182,21 @@ jobs:
               s = s.replace('dependencies:\n', 'dependencies:\n  su3_flutter_audio_converter: 0.1.5\n', 1)
               open(p, 'w', encoding='utf-8').write(s)
           PY
-            # مكتبة التحويل تتطلب أندرويد 7 (API 24) فما فوق
             GRADLE=android/app/build.gradle
             [ -f android/app/build.gradle.kts ] && GRADLE=android/app/build.gradle.kts
             sed -i -E 's/minSdk(Version)?[[:space:]]*=?[[:space:]]*flutter\.minSdkVersion/minSdk = 24/' $GRADLE
             grep -n "minSdk" $GRADLE || true
-            # تأكد أن المكتبة تُحل مع نسخة فلاتر الحالية، وإلا نرجع للنسخة بدون تحويل
+
             if flutter pub get > /tmp/pubget.log 2>&1; then
-              echo "MP3 converter enabled"
+              echo "Audio converter dependency resolved successfully"
             else
-              echo "::warning::MP3 package could not be resolved - building without MP3 conversion"
-              tail -15 /tmp/pubget.log
+              echo "::error::Failed to resolve su3_flutter_audio_converter:"
+              cat /tmp/pubget.log
               cp /tmp/mp3_stub.dart lib/mp3_converter.dart
               cp /tmp/pubspec.bak pubspec.yaml
             fi
           else
-            echo "mp3_converter_android.dart.txt not found - building without MP3 conversion"
+            echo "::warning::mp3_converter_android.dart.txt not found; using stub"
             cp /tmp/mp3_stub.dart lib/mp3_converter.dart
           fi
 
@@ -210,7 +220,7 @@ jobs:
         run: |
           if ! flutter build apk --release; then
             if grep -q su3_flutter_audio_converter pubspec.yaml; then
-              echo "::warning::Build with MP3 converter failed - rebuilding without it"
+              echo "::warning::Build with audio converter failed - rebuilding without it"
               cp /tmp/mp3_stub.dart lib/mp3_converter.dart
               cp /tmp/pubspec.bak pubspec.yaml
               flutter pub get
@@ -237,7 +247,7 @@ jobs:
 
   # ===================== نسخة ويندوز EXE =====================
   build-windows-exe:
-    runs-on: windows-2022   # <-- هذا هو الإصلاح (فيه Visual Studio 2022)
+    runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -263,9 +273,13 @@ jobs:
             @'
           class Mp3Converter {
             static bool get supported => false;
+            static Future> probeCapabilities({
+              String? sampleInputPath,
+            }) async => {'ffmpeg_lame_bridge': false};
             static Future<bool> convert({
               required String inputPath,
               required String outputPath,
+              String targetFormat = 'mp3',
               int bitrateKbps = 192,
               void Function(double progress)? onProgress,
               bool Function()? isCancelled,
