@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import 'mp3_converter.dart';
 import 'remote_extractors.dart';
+import 'yt_dlp_engine.dart';
 
 /// يُرمى عندما يلغي المستخدم التحميل
 class DownloadCancelled implements Exception {
@@ -66,16 +67,15 @@ class _PageInfo {
   _PageInfo(this.title, this.thumb, this.videos);
 }
 
-/// المحرّك الداخلي مع تحديث القواعد أونلاين ومسارات الاسترداد عند الفشل
+/// المحرّك الداخلي مع تحديث القواعد أونلاين ومسارات الاسترداد ومحرك yt-dlp الاحتياطي
 class ExtractorEngine {
   static Future<ExtractResult> extract(String url) async {
     final clean = url.trim();
     final lower = clean.toLowerCase();
 
-    // مزامنة القواعد في الخلفية/الكاش لضمان أحدث الإعدادات
     await RemoteExtractors.getConfig();
 
-    // 1) يوتيوب (مكتبة youtube_explode_dart + استرداد oEmbed عند تعثر الاستخراج)
+    // 1) يوتيوب (مكتبة youtube_explode_dart + استرداد yt-dlp + oEmbed)
     if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
       return _youtubeWithRecovery(clean);
     }
@@ -84,7 +84,7 @@ class ExtractorEngine {
     final direct = _direct(clean);
     if (direct != null) return direct;
 
-    // 3) مواقع لها مزوّد خاص (تيك توك، X، فيميو، تيليجرام) مع استرداد تلقائي
+    // 3) مواقع لها مزوّد خاص (تيك توك، X، فيميو، تيليجرام)
     if (_hasDedicatedProvider(lower)) {
       final site = await _siteProvider(clean, lower);
       if (site != null && !site.isEmpty) return site;
@@ -96,8 +96,17 @@ class ExtractorEngine {
       if (probed != null && !probed.isEmpty) return probed;
     }
 
-    // 5) استرداد عبر صفحة الويب العامة (فيسبوك وأي رابط آخر)
-    return _webPage(clean);
+    // 5) استرداد عبر صفحة الويب العامة
+    final web = await _webPage(clean);
+    if (!web.isEmpty) return web;
+
+    // 6) المحرك الاحتياطي المتقدم yt-dlp عند فشل كل الأدوات السابقة
+    final ytdlpFallback = await YtDlpEngine.extractFallback(clean);
+    if (ytdlpFallback != null && !ytdlpFallback.isEmpty) {
+      return ytdlpFallback;
+    }
+
+    return web;
   }
 
   static bool _hasDedicatedProvider(String lower) =>
@@ -201,9 +210,16 @@ class ExtractorEngine {
   static Future<ExtractResult> _youtubeWithRecovery(String url) async {
     try {
       return await _youtube(url);
-    } catch (primaryError) {
-      // محاولة استرداد البيانات الأساسية عبر oEmbed ومحاولة تحديث القواعد
+    } catch (_) {
       await RemoteExtractors.syncFromRemote();
+
+      // 1) محاولة الاسترداد التلقائي عبر yt-dlp قبل oEmbed
+      final ytdlp = await YtDlpEngine.extractFallback(url);
+      if (ytdlp != null && !ytdlp.isEmpty) {
+        return ytdlp;
+      }
+
+      // 2) محاولة استرداد الصورة المصغرة والعنوان عبر oEmbed
       try {
         final oembedUrl = await RemoteExtractors.youtubeOembedUrl(url);
         final res = await http
@@ -447,7 +463,6 @@ class ExtractorEngine {
       if (lower.contains('vimeo.com/')) return await _vimeo(url);
       if (lower.contains('t.me/')) return await _telegram(url);
     } catch (_) {
-      // في حال فشل المزوّد المخصص، نحاول استرداد القواعد وتجربة مسار الويب العام
       await RemoteExtractors.syncFromRemote();
     }
     return null;
