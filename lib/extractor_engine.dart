@@ -208,47 +208,51 @@ class ExtractorEngine {
   }
 
   static Future<ExtractResult> _youtubeWithRecovery(String url) async {
+    Object? lastError;
     try {
       return await _youtube(url);
-    } catch (_) {
-      await RemoteExtractors.syncFromRemote();
+    } catch (e) {
+      lastError = e;
+    }
 
-      // 1) محاولة الاسترداد التلقائي عبر yt-dlp قبل oEmbed
-      final ytdlp = await YtDlpEngine.extractFallback(url);
-      if (ytdlp != null && !ytdlp.isEmpty) {
-        return ytdlp;
-      }
+    await RemoteExtractors.syncFromRemote();
 
-      // 2) محاولة استرداد الصورة المصغرة والعنوان عبر oEmbed
-      try {
-        final oembedUrl = await RemoteExtractors.youtubeOembedUrl(url);
-        final res = await http
-            .get(Uri.parse(oembedUrl))
-            .timeout(const Duration(seconds: 12));
-        if (res.statusCode == 200) {
-          final data = jsonDecode(utf8.decode(res.bodyBytes));
-          if (data is Map) {
-            final title = data['title']?.toString();
-            final thumb = data['thumbnail_url']?.toString();
-            final images = <MediaOption>[];
-            if (thumb != null && thumb.startsWith('http')) {
-              images.add(MediaOption(
-                title: 'تحميل الصورة المصغرة (Original)',
-                subtitle: 'تم الاسترداد عبر oEmbed',
-                type: 'image',
-                url: thumb,
-                ext: 'jpg',
-                fileName: '${_safeTitle(title ?? 'Mawja')}.jpg',
-              ));
-            }
-            if (images.isNotEmpty) {
-              return ExtractResult(title: title, images: images);
-            }
+    // 1) محاولة الاسترداد التلقائي عبر yt-dlp (إن كان متاحاً على المنصة)
+    final ytdlp = await YtDlpEngine.extractFallback(url);
+    if (ytdlp != null && !ytdlp.isEmpty) {
+      return ytdlp;
+    }
+
+    // 2) محاولة استرداد العنوان والصورة المصغرة عبر oEmbed كحد أدنى
+    try {
+      final oembedUrl = await RemoteExtractors.youtubeOembedUrl(url);
+      final res = await http
+          .get(Uri.parse(oembedUrl))
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(res.bodyBytes));
+        if (data is Map) {
+          final title = data['title']?.toString();
+          final thumb = data['thumbnail_url']?.toString();
+          final images = <MediaOption>[];
+          if (thumb != null && thumb.startsWith('http')) {
+            images.add(MediaOption(
+              title: 'تحميل الصورة المصغرة (Original)',
+              subtitle: 'تعذر استخراج الفيديو/الصوت • تم استرداد الصورة',
+              type: 'image',
+              url: thumb,
+              ext: 'jpg',
+              fileName: '${_safeTitle(title ?? 'Mawja')}.jpg',
+            ));
+          }
+          if (images.isNotEmpty) {
+            return ExtractResult(title: title, images: images);
           }
         }
-      } catch (_) {}
-      rethrow;
-    }
+      }
+    } catch (_) {}
+
+    throw Exception('فشل استخراج يوتيوب: ${lastError ?? "غير معروف"}');
   }
 
   static Future<ExtractResult> _youtube(String url) async {
