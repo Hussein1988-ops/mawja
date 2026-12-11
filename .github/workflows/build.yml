@@ -144,7 +144,7 @@ jobs:
           cat > /tmp/mp3_stub.dart <<'EOF'
           class Mp3Converter {
             static bool get supported => false;
-            static Future> probeCapabilities({
+            static Future<dynamic> probeCapabilities({
               String? sampleInputPath,
             }) async => {'supported': false};
             static Future<bool> convert({
@@ -254,7 +254,7 @@ jobs:
           @'
           class Mp3Converter {
             static bool get supported => false;
-            static Future> probeCapabilities({
+            static Future<dynamic> probeCapabilities({
               String? sampleInputPath,
             }) async => {'supported': false};
             static Future<bool> convert({
