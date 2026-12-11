@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'mp3_converter.dart';
 
@@ -48,16 +49,17 @@ class AudioExtractCommand {
     this.tag,
     this.knownSize = 0,
     this.targetFormat = MawjaAudioFormat.mp3,
-    int? bitrateKbps,
+    required this.bitrateKbps,
     required this.outputPath,
-  }) : bitrateKbps = bitrateKbps ?? targetFormat.defaultBitrateKbps;
+  });
 
   factory AudioExtractCommand.fromJob(Map<String, dynamic> job) {
     final rawFmt = job['audioFormat'] ??
         job['format'] ??
         (job['toMp3'] == true ? 'mp3' : 'm4a');
     final fmt = MawjaAudioFormat.fromName(rawFmt?.toString());
-    final rawBitrate = (job['mp3Bitrate'] ?? job['audioBitrate'] as num?)?.toInt();
+    final rawBitrate =
+        (job['mp3Bitrate'] ?? job['audioBitrate'] as num?)?.toInt();
     return AudioExtractCommand(
       sourceUrl: (job['url'] ?? '').toString(),
       videoUrl: job['videoUrl']?.toString(),
@@ -76,7 +78,7 @@ class AudioExtractCommand {
 class MawjaAudioEngine {
   static bool get isSupported => Mp3Converter.supported;
 
-  /// فحص جاهزية محرك FFmpeg/FFprobe والصيغ الصوتية
+  /// فحص جاهزية محرك الصوت والصيغ المدعومة
   static Future> probeEngine({
     String? sampleInputPath,
   }) async {
@@ -97,13 +99,10 @@ class MawjaAudioEngine {
       return false;
     }
 
-    final effectiveBitrate =
-        (bitrateKbps != null && bitrateKbps > 0)
-            ? bitrateKbps
-            : format.defaultBitrateKbps;
+    final effectiveBitrate = (bitrateKbps != null && bitrateKbps > 0)
+        ? bitrateKbps
+        : format.defaultBitrateKbps;
 
-    // إذا كان الملف المصدر بنفس الصيغة المطلوبة (مثل m4a أو opus أو mp3)
-    // ونفس معدل البت أو لا يتطلب إعادة ترميز
     final inputLower = inputPath.toLowerCase();
     final sameExt = inputLower.endsWith('.${format.ext}') ||
         (format == MawjaAudioFormat.m4a && inputLower.endsWith('.mp4')) ||
