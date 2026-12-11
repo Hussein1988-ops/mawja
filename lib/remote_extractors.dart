@@ -41,7 +41,20 @@ class RemoteExtractors {
     return f;
   }
 
-  /// تحميل الإعدادات من الكاش المحلي أولاً ثم تحديثها من GitHub في الخلفية
+  static dynamic _mapAt(dynamic obj, String key) {
+    if (obj is Map) {
+      return obj[key];
+    }
+    return null;
+  }
+
+  static String _stringOrDefault(dynamic val, String fallback) {
+    if (val is String && val.trim().isNotEmpty) {
+      return val.trim();
+    }
+    return fallback;
+  }
+
   static Future<dynamic> getConfig({bool forceRefresh = false}) async {
     if (_cachedConfig != null && !forceRefresh) {
       if (_lastSync == null ||
@@ -71,7 +84,6 @@ class RemoteExtractors {
     return _cachedConfig ?? {};
   }
 
-  /// مزامنة فورية لملف القواعد من GitHub
   static Future<bool> syncFromRemote() async {
     try {
       final res = await http.get(
@@ -99,70 +111,73 @@ class RemoteExtractors {
 
   static Future<String> desktopUserAgent() async {
     final cfg = await getConfig();
-    final ua = cfg is Map ? cfg['user_agents']?['desktop'] : null;
-    if (ua is String && ua.trim().isNotEmpty) return ua.trim();
-    return defaultDesktopUA;
+    final uaSection = _mapAt(cfg, 'user_agents');
+    return _stringOrDefault(_mapAt(uaSection, 'desktop'), defaultDesktopUA);
   }
 
   static Future<String> botUserAgent() async {
     final cfg = await getConfig();
-    final ua = cfg is Map ? cfg['user_agents']?['bot'] : null;
-    if (ua is String && ua.trim().isNotEmpty) return ua.trim();
-    return defaultBotUA;
+    final uaSection = _mapAt(cfg, 'user_agents');
+    return _stringOrDefault(_mapAt(uaSection, 'bot'), defaultBotUA);
   }
 
   static Future<String> tiktokApiUrl(String targetUrl) async {
     final cfg = await getConfig();
-    final tpl =
-        cfg is Map ? cfg['providers']?['tiktok']?['api_template'] : null;
-    final template = (tpl is String && tpl.isNotEmpty)
-        ? tpl
-        : 'https://www.tikwm.com/api/?hd=1&url={url}';
-    return template.replaceAll('{url}', Uri.encodeComponent(targetUrl));
+    final providers = _mapAt(cfg, 'providers');
+    final tiktok = _mapAt(providers, 'tiktok');
+    final tpl = _stringOrDefault(
+      _mapAt(tiktok, 'api_template'),
+      'https://www.tikwm.com/api/?hd=1&url={url}',
+    );
+    return tpl.replaceAll('{url}', Uri.encodeComponent(targetUrl));
   }
 
   static Future<String> twitterApiUrl(String user, String statusId) async {
     final cfg = await getConfig();
-    final tpl =
-        cfg is Map ? cfg['providers']?['twitter']?['api_template'] : null;
-    final template = (tpl is String && tpl.isNotEmpty)
-        ? tpl
-        : 'https://api.fxtwitter.com/{user}/status/{id}';
-    return template.replaceAll('{user}', user).replaceAll('{id}', statusId);
+    final providers = _mapAt(cfg, 'providers');
+    final twitter = _mapAt(providers, 'twitter');
+    final tpl = _stringOrDefault(
+      _mapAt(twitter, 'api_template'),
+      'https://api.fxtwitter.com/{user}/status/{id}',
+    );
+    return tpl.replaceAll('{user}', user).replaceAll('{id}', statusId);
   }
 
   static Future<String> vimeoConfigUrl(String videoId) async {
     final cfg = await getConfig();
-    final tpl =
-        cfg is Map ? cfg['providers']?['vimeo']?['config_template'] : null;
-    final template = (tpl is String && tpl.isNotEmpty)
-        ? tpl
-        : 'https://player.vimeo.com/video/{id}/config';
-    return template.replaceAll('{id}', videoId);
+    final providers = _mapAt(cfg, 'providers');
+    final vimeo = _mapAt(providers, 'vimeo');
+    final tpl = _stringOrDefault(
+      _mapAt(vimeo, 'config_template'),
+      'https://player.vimeo.com/video/{id}/config',
+    );
+    return tpl.replaceAll('{id}', videoId);
   }
 
   static Future<String> telegramEmbedSuffix() async {
     final cfg = await getConfig();
-    final sfx =
-        cfg is Map ? cfg['providers']?['telegram']?['embed_suffix'] : null;
-    if (sfx is String && sfx.isNotEmpty) return sfx;
-    return '?embed=1&mode=tme';
+    final providers = _mapAt(cfg, 'providers');
+    final telegram = _mapAt(providers, 'telegram');
+    return _stringOrDefault(
+      _mapAt(telegram, 'embed_suffix'),
+      '?embed=1&mode=tme',
+    );
   }
 
   static Future<String> youtubeOembedUrl(String targetUrl) async {
     final cfg = await getConfig();
-    final tpl = cfg is Map
-        ? cfg['fallback_instances']?['youtube_oembed']
-        : null;
-    final template = (tpl is String && tpl.isNotEmpty)
-        ? tpl
-        : 'https://www.youtube.com/oembed?url={url}&format=json';
-    return template.replaceAll('{url}', Uri.encodeComponent(targetUrl));
+    final fallbacks = _mapAt(cfg, 'fallback_instances');
+    final tpl = _stringOrDefault(
+      _mapAt(fallbacks, 'youtube_oembed'),
+      'https://www.youtube.com/oembed?url={url}&format=json',
+    );
+    return tpl.replaceAll('{url}', Uri.encodeComponent(targetUrl));
   }
 
   static Future<List<String>> hdPatterns() async {
     final cfg = await getConfig();
-    final list = cfg is Map ? cfg['web_page_rules']?['hd_patterns'] : null;
+    final rules = _mapAt(cfg, 'web_page_rules');
+    final list = _mapAt(rules, 'hd_patterns');
     if (list is List && list.isNotEmpty) {
       return list.map((e) => e.toString()).toList();
     }
@@ -171,7 +186,8 @@ class RemoteExtractors {
 
   static Future<List<String>> sdPatterns() async {
     final cfg = await getConfig();
-    final list = cfg is Map ? cfg['web_page_rules']?['sd_patterns'] : null;
+    final rules = _mapAt(cfg, 'web_page_rules');
+    final list = _mapAt(rules, 'sd_patterns');
     if (list is List && list.isNotEmpty) {
       return list.map((e) => e.toString()).toList();
     }
