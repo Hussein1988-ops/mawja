@@ -113,7 +113,8 @@ class RemoteExtractors {
 
   static Future<String> tiktokApiUrl(String targetUrl) async {
     final cfg = await getConfig();
-    final tpl = cfg is Map ? cfg['providers']?['tiktok']?['api_template'] : null;
+    final tpl =
+        cfg is Map ? cfg['providers']?['tiktok']?['api_template'] : null;
     final template = (tpl is String && tpl.isNotEmpty)
         ? tpl
         : 'https://www.tikwm.com/api/?hd=1&url={url}';
@@ -128,6 +129,35 @@ class RemoteExtractors {
         ? tpl
         : 'https://api.fxtwitter.com/{user}/status/{id}';
     return template.replaceAll('{user}', user).replaceAll('{id}', statusId);
+  }
+
+  static Future<String> vimeoConfigUrl(String videoId) async {
+    final cfg = await getConfig();
+    final tpl =
+        cfg is Map ? cfg['providers']?['vimeo']?['config_template'] : null;
+    final template = (tpl is String && tpl.isNotEmpty)
+        ? tpl
+        : 'https://player.vimeo.com/video/{id}/config';
+    return template.replaceAll('{id}', videoId);
+  }
+
+  static Future<String> telegramEmbedSuffix() async {
+    final cfg = await getConfig();
+    final sfx =
+        cfg is Map ? cfg['providers']?['telegram']?['embed_suffix'] : null;
+    if (sfx is String && sfx.isNotEmpty) return sfx;
+    return '?embed=1&mode=tme';
+  }
+
+  static Future<String> youtubeOembedUrl(String targetUrl) async {
+    final cfg = await getConfig();
+    final tpl = cfg is Map
+        ? cfg['fallback_instances']?['youtube_oembed']
+        : null;
+    final template = (tpl is String && tpl.isNotEmpty)
+        ? tpl
+        : 'https://www.youtube.com/oembed?url={url}&format=json';
+    return template.replaceAll('{url}', Uri.encodeComponent(targetUrl));
   }
 
   static Future<List<String>> hdPatterns() async {
