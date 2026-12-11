@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'audio_support.dart';
 import 'extractor_engine.dart';
 import 'hu92_dl.dart';
 import 'mp3_converter.dart';
@@ -150,7 +151,15 @@ class DownloadWorker {
     final String type = (job['type'] ?? '') as String;
     final String kind = (job['kind'] ?? 'http') as String;
     final bool toMp3 = job['toMp3'] == true;
-    final int mp3Bitrate = (job['mp3Bitrate'] as num?)?.toInt() ?? 192;
+    final bool extractAudio = job['extractAudio'] == true ||
+        job['audioOnly'] == true ||
+        toMp3 ||
+        job['audioFormat'] != null;
+    final MawjaAudioFormat audioFormat = MawjaAudioFormat.fromName(
+      (job['audioFormat'] ?? (toMp3 ? 'mp3' : 'm4a'))?.toString(),
+    );
+    final int mp3Bitrate = (job['mp3Bitrate'] as num?)?.toInt() ??
+        audioFormat.defaultBitrateKbps;
     final String? url = job['url'] as String?;
     final String? audioUrl = job['audioUrl'] as String?;
     final String? videoUrl = job['videoUrl'] as String?;
@@ -165,7 +174,7 @@ class DownloadWorker {
     final String vPath = '$path.$id.v.part';
     final String aPath = '$path.$id.a.part';
     final String srcPath = '$path.$id.src.m4a';
-    final String mp3Part = '$path.$id.mp3.part';
+    final String mp3Part = '$path.$id.${audioFormat.ext}.part';
 
     final sw = Stopwatch()..start();
     bool isCancelled() => _cancelled.contains(id);
@@ -197,15 +206,26 @@ class DownloadWorker {
       await _ch.invokeMethod(
           'progress', {'id': id, 'pct': -1, 'text': 'جاري التحضير...'});
 
-      if (kind == 'yt' && toMp3) {
-        // يوتيوب → m4a مؤقت → تحويل إلى MP3
-        if (!Mp3Converter.supported) {
-          throw const Hu92Exception('التحويل إلى MP3 غير متاح على هذا الجهاز');
+      if ((kind == 'yt' || kind == 'yt_audio' || type == 'audio') &&
+          extractAudio) {
+        // تحميل المسار الصوتي للفيديو/المقطع → تحويل متعدد الصيغ (FFmpeg/LAME)
+        if (!MawjaAudioEngine.isSupported) {
+          throw const Hu92Exception(
+            'محرك الصوتيات غير مفعّل في هذه النسخة من التطبيق',
+          );
         }
+        final probe = await MawjaAudioEngine.probeEngine();
+        await Hu92Log.write(
+          logDir,
+          'Audio probe (${audioFormat.ext}, ${mp3Bitrate}kbps)',
+          jsonEncode(probe),
+          StackTrace.current,
+        );
+
         await _fetch(
-          url: url,
-          size: size,
-          tag: tag,
+          url: audioUrl ?? url,
+          size: audioSize > 0 ? audioSize : size,
+          tag: audioTag ?? tag,
           videoUrl: videoUrl,
           dest: srcPath,
           logDir: logDir,
@@ -213,25 +233,40 @@ class DownloadWorker {
           isCancelled: isCancelled,
         );
         if (isCancelled()) throw const DownloadCancelled();
-        send(80, 'جاري التحويل إلى MP3...', force: true);
-        bool ok;
+
+        if (!await MawjaAudioEngine.isValidAudioFile(srcPath)) {
+          throw const Hu92Exception('فشل تحميل ملف الصوت المصدر قبل التحويل');
+        }
+
+        final label = 'جاري التحويل إلى ${audioFormat.ext.toUpperCase()}...';
+        send(80, label, force: true);
+        bool ok = false;
         try {
-          ok = await Mp3Converter.convert(
+          ok = await MawjaAudioEngine.convertToFormat(
             inputPath: srcPath,
             outputPath: mp3Part,
+            format: audioFormat,
             bitrateKbps: mp3Bitrate,
             onProgress: (p) {
               final pct = 80 + (p * 19).round();
-              send(pct.clamp(80, 99).toInt(), 'جاري التحويل إلى MP3...');
+              send(pct.clamp(80, 99).toInt(), label);
             },
             isCancelled: isCancelled,
           );
         } catch (e, st) {
-          await Hu92Log.write(logDir, 'MP3 conversion crashed', e, st);
-          throw Hu92Exception('فشل التحويل إلى MP3 (${e.runtimeType})');
+          await Hu92Log.write(logDir, 'Audio conversion crashed', e, st);
+          throw Hu92Exception('فشل التحويل إلى ${audioFormat.ext.toUpperCase()}: $e');
         }
         if (isCancelled()) throw const DownloadCancelled();
-        if (!ok) throw const Hu92Exception('فشل التحويل إلى MP3');
+        if (!ok) {
+          await Hu92Log.write(
+            logDir,
+            'Audio conversion returned false',
+            'format=${audioFormat.ext}, src=$srcPath, out=$mp3Part',
+            StackTrace.current,
+          );
+          throw Hu92Exception('فشل التحويل إلى ${audioFormat.ext.toUpperCase()}');
+        }
         await File(mp3Part).rename(path);
       } else if (kind == 'yt_merge') {
         // جودة عالية: فيديو + صوت منفصلان ثم دمج بدون إعادة ترميز
@@ -289,7 +324,7 @@ class DownloadWorker {
       }
 
       final fsize = await File(path).length();
-      if ((type == 'video' || type == 'audio') && fsize < 5000) {
+      if ((type == 'video' || type == 'audio') && fsize < 1024) {
         throw const Hu92Exception('الملف المستلم غير صالح');
       }
       await _ch.invokeMethod(
