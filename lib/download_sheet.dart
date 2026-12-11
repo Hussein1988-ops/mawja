@@ -15,7 +15,8 @@ class DownloadOption {
   final IconData icon;
   final Object? source; // مصدر المكتبة (يوتيوب)
   final Object? mergeAudio; // ستريم صوت يُدمج مع الفيديو (جودات عالية)
-  final bool toMp3; // تحويل إلى MP3 بعد التحميل
+  final bool toMp3; // تحويل الصوت إلى MP3 بعد التحميل
+  final String? audioFormat; // صيغة الصوت المطلوبة
 
   DownloadOption({
     required this.title,
@@ -28,6 +29,7 @@ class DownloadOption {
     this.source,
     this.mergeAudio,
     this.toMp3 = false,
+    this.audioFormat,
   });
 }
 
@@ -35,7 +37,7 @@ class DownloadOptionsSheet extends StatefulWidget {
   final String url;
   final Function(String title, String type, String quality, String savedPath)
       onDownloadStarted;
-  final bool compact; // لوحة مختصرة (تستخدم عند المشاركة من تطبيق آخر)
+  final bool compact;
 
   const DownloadOptionsSheet({
     super.key,
@@ -52,7 +54,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   String _selectedCategory = 'video';
   bool _loading = true;
   String _error = '';
-  bool _starting = false; // جاري تجهيز التحميل (لحظات فقط)
+  bool _starting = false;
   String _statusText = '';
 
   final Map<String, List<DownloadOption>> _options = {
@@ -96,11 +98,11 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       source: m.source,
       mergeAudio: m.mergeAudio,
       toMp3: m.toMp3,
+      audioFormat: m.audioFormat ?? (m.type == 'audio' ? m.ext : null),
       icon: icon,
     );
   }
 
-  /// يستخدم المحرّك الداخلي لاستخراج الروابط
   Future<void> _fetchOptions() async {
     setState(() {
       _loading = true;
@@ -109,7 +111,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
 
     try {
       final r = await ExtractorEngine.extract(widget.url);
-      if (r.isEmpty) throw Exception('no media found');
+      if (r.isEmpty) throw Exception('لم يتم العثور على وسائط في الرابط');
 
       if (!mounted) return;
       setState(() {
@@ -130,15 +132,15 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       });
     } catch (e) {
       if (!mounted) return;
+      final detail = describeError(e);
       setState(() {
         _loading = false;
         _error =
-            'تعذر استخراج الرابط. تأكد أن الفيديو أو الملف عام (ليس خاصاً) وأن الرابط صحيح، ثم أعد المحاولة.';
+            'تعذر استخراج الرابط. تأكد أن الفيديو أو الملف عام (ليس خاصاً) وأن الرابط صحيح، ثم أعد المحاولة.\nالسبب: $detail';
       });
     }
   }
 
-  /// يجهّز مسار الحفظ ثم يبدأ التحميل بالخلفية ويغلق اللوحة فوراً
   Future<void> _startDownload(DownloadOption option) async {
     setState(() {
       _starting = true;
@@ -155,17 +157,18 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       final savedName = target.split(Platform.pathSeparator).last;
 
       if (BackgroundDownloads.supported) {
-        // أندرويد: خدمة بالخلفية + إشعار تقدم (تكمل حتى لو أُغلقت اللوحة)
-        final int? tag =
-            option.source != null ? ExtractorEngine.streamTag(option.source!) : null;
+        final int? tag = option.source != null
+            ? ExtractorEngine.streamTag(option.source!)
+            : null;
         final int? audioTag = option.mergeAudio != null
             ? ExtractorEngine.streamTag(option.mergeAudio!)
             : null;
         final String? audioUrl = option.mergeAudio != null
             ? ExtractorEngine.streamUrl(option.mergeAudio!)
             : null;
-        final int size =
-            option.source != null ? ExtractorEngine.streamSize(option.source!) : 0;
+        final int size = option.source != null
+            ? ExtractorEngine.streamSize(option.source!)
+            : 0;
         final int audioSize = option.mergeAudio != null
             ? ExtractorEngine.streamSize(option.mergeAudio!)
             : 0;
@@ -175,7 +178,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
           audioUrl: audioUrl,
           size: size,
           audioSize: audioSize,
-          toMp3: option.toMp3,
+          toMp3: option.toMp3 || option.audioFormat == 'mp3',
           mp3Bitrate: SettingsStore.mp3Bitrate,
           url: option.url,
           videoUrl: widget.url,
@@ -189,7 +192,6 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
         widget.onDownloadStarted(
             savedName, option.type, '${option.title} • بالخلفية', target);
       } else {
-        // ويندوز: يكمل داخل التطبيق ويظهر تقدمه في الصفحة الرئيسية
         InAppDownloads.start(
           title: option.title,
           type: option.type,
