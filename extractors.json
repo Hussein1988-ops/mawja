@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-12",
+  "user_agents": {
+    "desktop": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "bot": "facebookexternalhit/1.1"
+  },
+  "providers": {
+    "tiktok": {
+      "enabled": true,
+      "api_template": "https://www.tikwm.com/api/?hd=1&url={url}"
+    },
+    "twitter": {
+      "enabled": true,
+      "api_template": "https://api.fxtwitter.com/{user}/status/{id}"
+    },
+    "vimeo": {
+      "enabled": true,
+      "config_template": "https://player.vimeo.com/video/{id}/config"
+    },
+    "telegram": {
+      "enabled": true,
+      "embed_suffix": "?embed=1&mode=tme"
+    }
+  },
+  "web_page_rules": {
+    "hd_patterns": [
+      "\"browser_native_hd_url\":\"([^\"]+)\"",
+      "\"playable_url_quality_hd\":\"([^\"]+)\"",
+      "hd_src_no_ratelimit:\"([^\"]+)\"",
+      "hd_src:\"([^\"]+)\""
+    ],
+    "sd_patterns": [
+      "\"browser_native_sd_url\":\"([^\"]+)\"",
+      "\"playable_url\":\"([^\"]+)\"",
+      "sd_src_no_ratelimit:\"([^\"]+)\"",
+      "sd_src:\"([^\"]+)\""
+    ]
+  },
+  "fallback_instances": {
+    "youtube_oembed": "https://www.youtube.com/oembed?url={url}&format=json"
+  }
+}
