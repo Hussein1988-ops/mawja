@@ -8,10 +8,10 @@ class Mp3Converter {
   static bool get supported => true;
 
   /// فحص قدرات المحرك والملف المصدر (إن وُجد)
-  static Future> probeCapabilities({
+  static Future<dynamic> probeCapabilities({
     String? sampleInputPath,
   }) async {
-    final result = <String, dynamic>{
+    final result = {
       'platform': Platform.operatingSystem,
       'engine_bridge': true,
       'supported_formats': const [
