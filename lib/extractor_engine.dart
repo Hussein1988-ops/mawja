@@ -22,6 +22,7 @@ class MediaOption {
   final Object? source; // مصدر المكتبة (يوتيوب): يُحمَّل عبر المكتبة نفسها
   final Object? mergeAudio; // ستريم صوت يُدمج مع الفيديو (جودات عالية)
   final bool toMp3; // تحويل الصوت إلى MP3 بعد التحميل
+  final String? audioFormat; // صيغة الصوت المطلوبة (mp3, m4a, opus, ...)
 
   const MediaOption({
     required this.title,
@@ -34,6 +35,7 @@ class MediaOption {
     this.source,
     this.mergeAudio,
     this.toMp3 = false,
+    this.audioFormat,
   });
 }
 
@@ -105,7 +107,6 @@ class ExtractorEngine {
   static String _mb(int bytes) => '${(bytes / 1048576).toStringAsFixed(1)} MB';
 
   // ------------------------- تحميل عبر مكتبة يوتيوب -------------------------
-  /// تحميل ستريم يوتيوب بالمكتبة نفسها (تقسيم تلقائي وترويسات صحيحة)
   static Future<void> downloadFromSource(
     Object source,
     String path, {
@@ -134,19 +135,15 @@ class ExtractorEngine {
     }
   }
 
-  /// رقم الستريم (tag) لمصدر يوتيوب - يُستخدم لإعادة اختياره داخل خدمة الخلفية
   static int? streamTag(Object source) =>
       source is StreamInfo ? source.tag : null;
 
-  /// الرابط المباشر للستريم (يُحلَّل مرة واحدة في الواجهة ثم تُحمّله الخدمة مباشرة)
   static String? streamUrl(Object source) =>
       source is StreamInfo ? source.url.toString() : null;
 
-  /// حجم الستريم بالبايت (0 إذا غير معروف)
   static int streamSize(Object source) =>
       source is StreamInfo ? source.size.totalBytes : 0;
 
-  /// تحميل ستريم يوتيوب بالرقم (tag) من رابط الفيديو (يعمل داخل خدمة الخلفية)
   static Future<void> downloadYoutubeByTag(
     String videoUrl,
     int tag,
@@ -197,8 +194,10 @@ class ExtractorEngine {
   static Future<ExtractResult> _youtube(String url) async {
     final yt = YoutubeExplode();
     try {
-      final video = await yt.videos.get(url);
-      final manifest = await yt.videos.streamsClient.getManifest(video.id);
+      final video = await yt.videos.get(url).timeout(const Duration(seconds: 30));
+      final manifest = await yt.videos.streamsClient
+          .getManifest(video.id)
+          .timeout(const Duration(seconds: 45));
       final base = _safeTitle(video.title);
 
       final videos = <MediaOption>[];
@@ -240,31 +239,47 @@ class ExtractorEngine {
           type: 'audio',
           url: a.url.toString(),
           ext: ext,
+          audioFormat: ext,
           fileName: '$base.$ext',
           source: a,
         ));
       }
 
-      // 2.5) تحويل إلى MP3 (يعتمد على أفضل صوت m4a)
-      if (Mp3Converter.supported) {
+      // 2.5) تحويل إلى MP3 وOPUS (يعتمد على أفضل صوت متاح)
+      if (Mp3Converter.supported && audioStreams.isNotEmpty) {
         final m4aList =
             audioStreams.where((a) => a.container.name == 'mp4').toList();
-        if (m4aList.isNotEmpty) {
-          final a = m4aList.first;
-          audios.insert(
-            0,
-            MediaOption(
-              title: 'صوت MP3 (تحويل تلقائي)',
-              subtitle: 'يُحمَّل بأفضل جودة ثم يُحوَّل • ${_mb(a.size.totalBytes)} تقريباً',
-              type: 'audio',
-              url: a.url.toString(),
-              ext: 'mp3',
-              fileName: '$base.mp3',
-              source: a,
-              toMp3: true,
-            ),
-          );
-        }
+        final bestAudio = m4aList.isNotEmpty ? m4aList.first : audioStreams.first;
+        audios.insert(
+          0,
+          MediaOption(
+            title: 'صوت MP3 (تحويل تلقائي)',
+            subtitle:
+                'يُحمَّل بأفضل جودة ثم يُحوَّل • ${_mb(bestAudio.size.totalBytes)} تقريباً',
+            type: 'audio',
+            url: bestAudio.url.toString(),
+            ext: 'mp3',
+            audioFormat: 'mp3',
+            fileName: '$base.mp3',
+            source: bestAudio,
+            toMp3: true,
+          ),
+        );
+        audios.insert(
+          1,
+          MediaOption(
+            title: 'صوت OPUS (تحويل صوتي)',
+            subtitle:
+                'صوت مضغوط عالي الكفاءة • ${_mb(bestAudio.size.totalBytes)} تقريباً',
+            type: 'audio',
+            url: bestAudio.url.toString(),
+            ext: 'opus',
+            audioFormat: 'opus',
+            fileName: '$base.opus',
+            source: bestAudio,
+            toMp3: false,
+          ),
+        );
       }
 
       // 3) جودات عالية (720p / 1080p ...): فيديو منفصل + صوت، يُدمجان تلقائياً (أندرويد)
@@ -389,7 +404,6 @@ class ExtractorEngine {
     return null;
   }
 
-  // ---- تيك توك (عبر خدمة tikwm العامة) ----
   static Future<ExtractResult?> _tiktok(String url) async {
     final j = await _getJson(
         'https://www.tikwm.com/api/?hd=1&url=${Uri.encodeComponent(url)}');
@@ -440,6 +454,7 @@ class ExtractorEngine {
         type: 'audio',
         url: music,
         ext: 'mp3',
+        audioFormat: 'mp3',
       ));
     }
     final images = <MediaOption>[];
@@ -460,7 +475,6 @@ class ExtractorEngine {
     );
   }
 
-  // ---- X / تويتر (عبر خدمة fxtwitter العامة) ----
   static Future<ExtractResult?> _twitter(String url) async {
     final m = RegExp(r'(?:twitter|x)\.com/([^/]+)/status/(\d+)').firstMatch(url);
     if (m == null) return null;
@@ -518,7 +532,6 @@ class ExtractorEngine {
     );
   }
 
-  // ---- فيميو (ملف الإعدادات الرسمي للمشغّل) ----
   static Future<ExtractResult?> _vimeo(String url) async {
     final m = RegExp(r'vimeo\.com/(?:.*/)?(\d+)').firstMatch(url);
     if (m == null) return null;
@@ -531,7 +544,7 @@ class ExtractorEngine {
     final prog = files?['progressive'];
     if (prog is! List || prog.isEmpty) return null;
 
-    final items = <Map>[];
+    final items = [];
     for (final p in prog) {
       final pm = _asMap(p);
       if (pm != null && pm['url'] is String) items.add(pm);
@@ -579,7 +592,6 @@ class ExtractorEngine {
     );
   }
 
-  // ---- تيليجرام (منشورات القنوات العامة) ----
   static Future<ExtractResult?> _telegram(String url) async {
     final base = url.split('?').first;
     final res = await http.get(
@@ -617,7 +629,6 @@ class ExtractorEngine {
     return ExtractResult(videos: videos, images: images);
   }
 
-  // ------------------------- فحص رابط مباشر بدون امتداد (HEAD) -------------------------
   static Future<ExtractResult?> _probe(String url) async {
     try {
       final res = await http.head(Uri.parse(url), headers: {
@@ -662,6 +673,7 @@ class ExtractorEngine {
               type: 'audio',
               url: url,
               ext: ext == 'bin' ? 'mp3' : ext,
+              audioFormat: ext == 'bin' ? 'mp3' : ext,
               fileName: name)
         ]);
       }
@@ -690,7 +702,6 @@ class ExtractorEngine {
     }
   }
 
-  // ------------------------- رابط ملف مباشر -------------------------
   static ExtractResult? _direct(String url) {
     final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
     const video = ['.mp4', '.webm', '.mkv', '.mov'];
@@ -742,7 +753,8 @@ class ExtractorEngine {
             subtitle: 'ملف مباشر',
             type: 'audio',
             url: url,
-            ext: a)
+            ext: a,
+            audioFormat: a)
       ]);
     }
     final i = match(image);
@@ -759,7 +771,6 @@ class ExtractorEngine {
     return null;
   }
 
-  // ------------------------- فيسبوك وأي صفحة ويب -------------------------
   static String _unescape(String s) {
     String out;
     try {
@@ -797,7 +808,6 @@ class ExtractorEngine {
     return null;
   }
 
-  /// يقرأ الصفحة بمكتبة html: og:video و <video> و <source>
   static _PageInfo _parseDom(String htmlText, String base) {
     final doc = html_parser.parse(htmlText);
 
