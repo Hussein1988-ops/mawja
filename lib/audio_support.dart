@@ -53,7 +53,7 @@ class AudioExtractCommand {
     required this.outputPath,
   });
 
-  factory AudioExtractCommand.fromJob(Map<String, dynamic> job) {
+  factory AudioExtractCommand.fromJob(dynamic job) {
     final rawFmt = job['audioFormat'] ??
         job['format'] ??
         (job['toMp3'] == true ? 'mp3' : 'm4a');
@@ -79,7 +79,7 @@ class MawjaAudioEngine {
   static bool get isSupported => Mp3Converter.supported;
 
   /// فحص جاهزية محرك الصوت والصيغ المدعومة
-  static Future> probeEngine({
+  static Future<dynamic> probeEngine({
     String? sampleInputPath,
   }) async {
     return Mp3Converter.probeCapabilities(sampleInputPath: sampleInputPath);
