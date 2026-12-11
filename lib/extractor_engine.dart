@@ -4,6 +4,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import 'mp3_converter.dart';
+import 'remote_extractors.dart';
 
 /// يُرمى عندما يلغي المستخدم التحميل
 class DownloadCancelled implements Exception {
@@ -65,39 +66,45 @@ class _PageInfo {
   _PageInfo(this.title, this.thumb, this.videos);
 }
 
-/// المحرّك الداخلي: يحلّ مكان السيرفر، يشتغل داخل التطبيق نفسه
+/// المحرّك الداخلي مع تحديث القواعد أونلاين ومسارات الاسترداد عند الفشل
 class ExtractorEngine {
-  static const _desktopUA =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-  static const _botUA = 'facebookexternalhit/1.1';
-
   static Future<ExtractResult> extract(String url) async {
     final clean = url.trim();
     final lower = clean.toLowerCase();
 
-    // 1) يوتيوب (مكتبة youtube_explode_dart)
+    // مزامنة القواعد في الخلفية/الكاش لضمان أحدث الإعدادات
+    await RemoteExtractors.getConfig();
+
+    // 1) يوتيوب (مكتبة youtube_explode_dart + استرداد oEmbed عند تعثر الاستخراج)
     if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
-      return _youtube(clean);
+      return _youtubeWithRecovery(clean);
     }
 
     // 2) رابط ملف مباشر بامتداد معروف
     final direct = _direct(clean);
     if (direct != null) return direct;
 
-    // 3) مواقع لها مزوّد خاص (تيك توك، X، فيميو، تيليجرام)
-    final site = await _siteProvider(clean, lower);
-    if (site != null && !site.isEmpty) return site;
+    // 3) مواقع لها مزوّد خاص (تيك توك، X، فيميو، تيليجرام) مع استرداد تلقائي
+    if (_hasDedicatedProvider(lower)) {
+      final site = await _siteProvider(clean, lower);
+      if (site != null && !site.isEmpty) return site;
+    }
 
     // 4) رابط مباشر بدون امتداد (نفحص نوع الملف)
     if (!_isFacebook(lower)) {
       final probed = await _probe(clean);
-      if (probed != null) return probed;
+      if (probed != null && !probed.isEmpty) return probed;
     }
 
-    // 5) فيسبوك وأي صفحة ويب فيها فيديو
+    // 5) استرداد عبر صفحة الويب العامة (فيسبوك وأي رابط آخر)
     return _webPage(clean);
   }
+
+  static bool _hasDedicatedProvider(String lower) =>
+      lower.contains('tiktok.com') ||
+      RegExp(r'https?://(www\.|mobile\.)?(twitter|x)\.com/').hasMatch(lower) ||
+      lower.contains('vimeo.com/') ||
+      lower.contains('t.me/');
 
   static bool _isFacebook(String lower) =>
       lower.contains('facebook.com') ||
@@ -181,7 +188,7 @@ class ExtractorEngine {
     }
   }
 
-  // ------------------------- يوتيوب -------------------------
+  // ------------------------- يوتيوب + استرداد -------------------------
   static String _safeTitle(String t) {
     var s = t
         .replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), ' ')
@@ -191,10 +198,48 @@ class ExtractorEngine {
     return s.isEmpty ? 'Mawja' : s;
   }
 
+  static Future<ExtractResult> _youtubeWithRecovery(String url) async {
+    try {
+      return await _youtube(url);
+    } catch (primaryError) {
+      // محاولة استرداد البيانات الأساسية عبر oEmbed ومحاولة تحديث القواعد
+      await RemoteExtractors.syncFromRemote();
+      try {
+        final oembedUrl = await RemoteExtractors.youtubeOembedUrl(url);
+        final res = await http
+            .get(Uri.parse(oembedUrl))
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 200) {
+          final data = jsonDecode(utf8.decode(res.bodyBytes));
+          if (data is Map) {
+            final title = data['title']?.toString();
+            final thumb = data['thumbnail_url']?.toString();
+            final images = <MediaOption>[];
+            if (thumb != null && thumb.startsWith('http')) {
+              images.add(MediaOption(
+                title: 'تحميل الصورة المصغرة (Original)',
+                subtitle: 'تم الاسترداد عبر oEmbed',
+                type: 'image',
+                url: thumb,
+                ext: 'jpg',
+                fileName: '${_safeTitle(title ?? 'Mawja')}.jpg',
+              ));
+            }
+            if (images.isNotEmpty) {
+              return ExtractResult(title: title, images: images);
+            }
+          }
+        }
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
   static Future<ExtractResult> _youtube(String url) async {
     final yt = YoutubeExplode();
     try {
-      final video = await yt.videos.get(url).timeout(const Duration(seconds: 30));
+      final video =
+          await yt.videos.get(url).timeout(const Duration(seconds: 30));
       final manifest = await yt.videos.streamsClient
           .getManifest(video.id)
           .timeout(const Duration(seconds: 45));
@@ -249,7 +294,8 @@ class ExtractorEngine {
       if (Mp3Converter.supported && audioStreams.isNotEmpty) {
         final m4aList =
             audioStreams.where((a) => a.container.name == 'mp4').toList();
-        final bestAudio = m4aList.isNotEmpty ? m4aList.first : audioStreams.first;
+        final bestAudio =
+            m4aList.isNotEmpty ? m4aList.first : audioStreams.first;
         audios.insert(
           0,
           MediaOption(
@@ -284,9 +330,8 @@ class ExtractorEngine {
 
       // 3) جودات عالية (720p / 1080p ...): فيديو منفصل + صوت، يُدمجان تلقائياً (أندرويد)
       if (Platform.isAndroid) {
-        final m4aAudio = audioStreams
-            .where((a) => a.container.name == 'mp4')
-            .toList();
+        final m4aAudio =
+            audioStreams.where((a) => a.container.name == 'mp4').toList();
         if (m4aAudio.isNotEmpty) {
           final aud = m4aAudio.first;
           final vOnly = manifest.videoOnly
@@ -345,8 +390,9 @@ class ExtractorEngine {
   // ------------------------- أدوات عامة -------------------------
   static Future<dynamic> _getJson(String url,
       {Map<String, String>? headers}) async {
+    final ua = await RemoteExtractors.desktopUserAgent();
     final res = await http.get(Uri.parse(url), headers: {
-      'User-Agent': _desktopUA,
+      'User-Agent': ua,
       ...?headers,
     }).timeout(const Duration(seconds: 25));
     if (res.statusCode != 200) throw Exception('status ${res.statusCode}');
@@ -400,13 +446,16 @@ class ExtractorEngine {
       }
       if (lower.contains('vimeo.com/')) return await _vimeo(url);
       if (lower.contains('t.me/')) return await _telegram(url);
-    } catch (_) {}
+    } catch (_) {
+      // في حال فشل المزوّد المخصص، نحاول استرداد القواعد وتجربة مسار الويب العام
+      await RemoteExtractors.syncFromRemote();
+    }
     return null;
   }
 
   static Future<ExtractResult?> _tiktok(String url) async {
-    final j = await _getJson(
-        'https://www.tikwm.com/api/?hd=1&url=${Uri.encodeComponent(url)}');
+    final apiUrl = await RemoteExtractors.tiktokApiUrl(url);
+    final j = await _getJson(apiUrl);
     final root = _asMap(j);
     final d = _asMap(root?['data']);
     if (root == null || d == null || root['code'] != 0) return null;
@@ -478,8 +527,9 @@ class ExtractorEngine {
   static Future<ExtractResult?> _twitter(String url) async {
     final m = RegExp(r'(?:twitter|x)\.com/([^/]+)/status/(\d+)').firstMatch(url);
     if (m == null) return null;
-    final j = await _getJson(
-        'https://api.fxtwitter.com/${m.group(1)}/status/${m.group(2)}');
+    final apiUrl =
+        await RemoteExtractors.twitterApiUrl(m.group(1)!, m.group(2)!);
+    final j = await _getJson(apiUrl);
     final tweet = _asMap(_asMap(j)?['tweet']);
     final media = _asMap(tweet?['media']);
     if (tweet == null || media == null) return null;
@@ -535,8 +585,9 @@ class ExtractorEngine {
   static Future<ExtractResult?> _vimeo(String url) async {
     final m = RegExp(r'vimeo\.com/(?:.*/)?(\d+)').firstMatch(url);
     if (m == null) return null;
+    final configUrl = await RemoteExtractors.vimeoConfigUrl(m.group(1)!);
     final j = await _getJson(
-      'https://player.vimeo.com/video/${m.group(1)}/config',
+      configUrl,
       headers: {'Referer': 'https://vimeo.com/'},
     );
     final root = _asMap(j);
@@ -594,9 +645,11 @@ class ExtractorEngine {
 
   static Future<ExtractResult?> _telegram(String url) async {
     final base = url.split('?').first;
+    final suffix = await RemoteExtractors.telegramEmbedSuffix();
+    final ua = await RemoteExtractors.desktopUserAgent();
     final res = await http.get(
-      Uri.parse('$base?embed=1&mode=tme'),
-      headers: {'User-Agent': _desktopUA},
+      Uri.parse('$base$suffix'),
+      headers: {'User-Agent': ua},
     ).timeout(const Duration(seconds: 25));
     if (res.statusCode != 200) return null;
     final body = utf8.decode(res.bodyBytes, allowMalformed: true);
@@ -631,8 +684,9 @@ class ExtractorEngine {
 
   static Future<ExtractResult?> _probe(String url) async {
     try {
+      final ua = await RemoteExtractors.desktopUserAgent();
       final res = await http.head(Uri.parse(url), headers: {
-        'User-Agent': _desktopUA,
+        'User-Agent': ua,
       }).timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) return null;
 
@@ -853,22 +907,17 @@ class ExtractorEngine {
     String? hd, sd, thumb, title;
     List<String> others = [];
 
-    for (final ua in [_desktopUA, _botUA]) {
+    final desktopUA = await RemoteExtractors.desktopUserAgent();
+    final botUA = await RemoteExtractors.botUserAgent();
+    final hdList = await RemoteExtractors.hdPatterns();
+    final sdList = await RemoteExtractors.sdPatterns();
+
+    for (final ua in [desktopUA, botUA]) {
       final html = await _loadHtml(url, ua);
       if (html == null) continue;
 
-      hd ??= _grab(html, [
-        r'"browser_native_hd_url":"([^"]+)"',
-        r'"playable_url_quality_hd":"([^"]+)"',
-        r'hd_src_no_ratelimit:"([^"]+)"',
-        r'hd_src:"([^"]+)"',
-      ]);
-      sd ??= _grab(html, [
-        r'"browser_native_sd_url":"([^"]+)"',
-        r'"playable_url":"([^"]+)"',
-        r'sd_src_no_ratelimit:"([^"]+)"',
-        r'sd_src:"([^"]+)"',
-      ]);
+      hd ??= _grab(html, hdList);
+      sd ??= _grab(html, sdList);
 
       final info = _parseDom(html, url);
       thumb ??= info.thumb;
