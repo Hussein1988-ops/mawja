@@ -1,11 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "updated_at": "2026-12-12",
   "user_agents": {
     "desktop": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     "bot": "facebookexternalhit/1.1"
   },
   "providers": {
+    "youtube_piped_instances": [],
+    "youtube_invidious_instances": [],
     "tiktok": {
       "enabled": true,
       "api_template": "https://www.tikwm.com/api/?hd=1&url={url}"
