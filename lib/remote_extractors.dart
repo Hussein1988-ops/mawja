@@ -15,6 +15,16 @@ class RemoteExtractors {
 
   static const String defaultBotUA = 'facebookexternalhit/1.1';
 
+  static const List<String> defaultPipedInstances = [
+    'https://pipedapi.kavin.rocks',
+    'https://api.piped.private.coffee',
+  ];
+
+  static const List<String> defaultInvidiousInstances = [
+    'https://inv.nadeko.net',
+    'https://yewtu.be',
+  ];
+
   static const List<String> defaultHdPatterns = [
     r'"browser_native_hd_url":"([^"]+)"',
     r'"playable_url_quality_hd":"([^"]+)"',
@@ -51,6 +61,20 @@ class RemoteExtractors {
   static String _stringOrDefault(dynamic val, String fallback) {
     if (val is String && val.trim().isNotEmpty) {
       return val.trim();
+    }
+    return fallback;
+  }
+
+  static List<String> _stringListOrDefault(dynamic val, List<String> fallback) {
+    if (val is List) {
+      final out = <String>[];
+      for (final item in val) {
+        if (item != null) {
+          final s = item.toString().trim();
+          if (s.isNotEmpty) out.add(s);
+        }
+      }
+      if (out.isNotEmpty) return out;
     }
     return fallback;
   }
@@ -119,6 +143,24 @@ class RemoteExtractors {
     final cfg = await getConfig();
     final uaSection = _mapAt(cfg, 'user_agents');
     return _stringOrDefault(_mapAt(uaSection, 'bot'), defaultBotUA);
+  }
+
+  static Future<List<String>> youtubePipedInstances() async {
+    final cfg = await getConfig();
+    final providers = _mapAt(cfg, 'providers');
+    return _stringListOrDefault(
+      _mapAt(providers, 'youtube_piped_instances'),
+      defaultPipedInstances,
+    );
+  }
+
+  static Future<List<String>> youtubeInvidiousInstances() async {
+    final cfg = await getConfig();
+    final providers = _mapAt(cfg, 'providers');
+    return _stringListOrDefault(
+      _mapAt(providers, 'youtube_invidious_instances'),
+      defaultInvidiousInstances,
+    );
   }
 
   static Future<String> tiktokApiUrl(String targetUrl) async {
