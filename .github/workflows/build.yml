@@ -46,7 +46,7 @@ jobs:
           mkdir -p android/app/src/main/kotlin
           find android/app/src/main -name 'MainActivity.kt' -delete
           find android/app/src/main -name 'MainActivity.java' -delete
-          for f in MainActivity ShareActivity DownloadBridge DownloadService; do
+          for f in MainActivity ShareActivity DownloadBridge DownloadService YtDlpBridge; do
             src="android_share/$f.kt.txt"
             [ -f "$src" ] || src="android_share/$f.kt"
             [ -f "$src" ] || { echo "MISSING FILE: $f"; ls -la android_share; exit 1; }
@@ -188,6 +188,28 @@ jobs:
           GRADLE=android/app/build.gradle
           [ -f android/app/build.gradle.kts ] && GRADLE=android/app/build.gradle.kts
           sed -i -E 's/compileSdk(Version)?[[:space:]]*=?[[:space:]]*flutter\.compileSdkVersion/compileSdk = 37/' $GRADLE
+
+      - name: Add yt-dlp (youtubedl-android) to Gradle
+        run: |
+          python3 - <<'PY'
+          import os, re
+          p = 'android/app/build.gradle'
+          if os.path.exists('android/app/build.gradle.kts'):
+              p = 'android/app/build.gradle.kts'
+          s = open(p, encoding='utf-8').read()
+          if 'youtubedl-android' not in s:
+              dep = '    implementation("io.github.junkfood02.youtubedl-android:library:0.17.2")\n'
+              m = re.search(r'^dependencies\s*\{[ \t]*\n', s, re.M)
+              if m:
+                  s = s[:m.end()] + dep + s[m.end():]
+              else:
+                  s += '\ndependencies {\n' + dep + '}\n'
+              s = re.sub(r'^android\s*\{[ \t]*\n',
+                         lambda m: m.group(0) + '    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n',
+                         s, count=1, flags=re.M)
+              open(p, 'w', encoding='utf-8').write(s)
+          print(open(p, encoding='utf-8').read()[-900:])
+          PY
 
       - name: Fix Java/Kotlin target mismatch (receive_sharing_intent)
         run: echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
