@@ -54,7 +54,20 @@ object YtDlpBridge {
                                     val out = YoutubeDL.getInstance().execute(req).out
                                     main.post { result.success(out) }
                                 } catch (e: Throwable) {
-                                    val msg = e.message ?: e.toString()
+                                    val sb = StringBuilder()
+                                    var t: Throwable? = e
+                                    var i = 0
+                                    while (t != null && i < 4) {
+                                        sb.append(t.javaClass.simpleName)
+                                            .append(": ")
+                                            .append(t.message ?: "")
+                                        val st = t.stackTrace.firstOrNull()
+                                        if (st != null) sb.append(" @").append(st.className.substringAfterLast('.')).append(".").append(st.methodName)
+                                        sb.append(" | ")
+                                        t = t.cause
+                                        i++
+                                    }
+                                    val msg = sb.toString()
                                     main.post { result.error("ytdlp_failed", msg, null) }
                                 }
                             }.start()
