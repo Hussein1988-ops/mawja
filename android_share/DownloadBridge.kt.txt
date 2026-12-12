@@ -15,6 +15,7 @@ object DownloadBridge {
         val app = context.applicationContext
         val ch = MethodChannel(engine.dartExecutor.binaryMessenger, "mawja/dl")
         uiChannels[engine] = ch
+        YtDlpBridge.register(engine, app)
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
                 "enqueue" -> {

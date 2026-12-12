@@ -1,0 +1,67 @@
+package __PACKAGE__
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+/** جسر yt-dlp: يستخرج روابط التحميل المباشرة (يوتيوب وغيره) ويرجعها كـ JSON */
+object YtDlpBridge {
+
+    private val lock = Any()
+    @Volatile private var ready = false
+    @Volatile private var updated = false
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun ensureReady(app: Context) {
+        synchronized(lock) {
+            if (!ready) {
+                YoutubeDL.getInstance().init(app)
+                ready = true
+            }
+            if (!updated) {
+                updated = true
+                // تحديث yt-dlp لآخر نسخة (يوتيوب يتغير باستمرار)
+                try {
+                    YoutubeDL.getInstance().updateYoutubeDL(app)
+                } catch (e: Throwable) {
+                }
+            }
+        }
+    }
+
+    fun register(engine: FlutterEngine, context: Context) {
+        val app = context.applicationContext
+        MethodChannel(engine.dartExecutor.binaryMessenger, "mawja/ytdlp")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "extract" -> {
+                        val url = call.argument<String>("url")
+                        if (url == null) {
+                            result.error("bad_args", "url missing", null)
+                        } else {
+                            Thread {
+                                try {
+                                    ensureReady(app)
+                                    val req = YoutubeDLRequest(url)
+                                    req.addOption("--dump-single-json")
+                                    req.addOption("--no-playlist")
+                                    req.addOption("--no-warnings")
+                                    req.addOption("--socket-timeout", "20")
+                                    val out = YoutubeDL.getInstance().execute(req).out
+                                    main.post { result.success(out) }
+                                } catch (e: Throwable) {
+                                    val msg = e.message ?: e.toString()
+                                    main.post { result.error("ytdlp_failed", msg, null) }
+                                }
+                            }.start()
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+}
