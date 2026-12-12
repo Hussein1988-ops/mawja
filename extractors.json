@@ -1,3 +1,5 @@
+
+
 {
   "version": 3,
   "updated_at": "2026-12-12",
@@ -7,8 +9,14 @@
   },
   "providers": {
     "youtube_piped_instances": [
+      "https://pipedapi.leptons.xyz",
       "https://pipedapi.kavin.rocks",
-      "https://api.piped.private.coffee"
+      "https://pipedapi.tokhmi.xyz",
+      "https://pipedapi.r4fo.com",
+      "https://yapi.vyper.me",
+      "https://pipedapi.colinslegacy.com",
+      "https://pipedapi.rivo.lol",
+      "https://pipedapi.syncpundit.io"
     ],
     "youtube_invidious_instances": [
       "https://inv.nadeko.net",
