@@ -71,6 +71,7 @@ class _PageInfo {
 class ExtractorEngine {
   /// آخر أخطاء الاستخراج (تظهر بالواجهة للتشخيص)
   static final List<String> debugErrors = [];
+  static void logError(String m) => _logErr(m);
   static void _logErr(String m) {
     // ignore: avoid_print
     print(m);
@@ -262,6 +263,10 @@ class ExtractorEngine {
   }
 
   static Future<ExtractResult> _youtubeWithRecovery(String url) async {
+    // 0) yt-dlp الأصلي أولاً (الأكثر موثوقية ويتحدث تلقائياً)
+    final ytdlpFirst = await YtDlpEngine.extractFallback(url);
+    if (ytdlpFirst != null && !ytdlpFirst.isEmpty) return ytdlpFirst;
+
     // 1) المحاولة الأساسية عبر youtube_explode_dart
     try {
       final res = await _youtube(url);
@@ -284,11 +289,6 @@ class ExtractorEngine {
     }
 
     // 4) محاولة عبر yt-dlp (عند توفره على المنصة)
-    final ytdlp = await YtDlpEngine.extractFallback(url);
-    if (ytdlp != null && !ytdlp.isEmpty) {
-      return ytdlp;
-    }
-    _logErr('yt-dlp: no result');
 
     // 5) استرداد العنوان والصورة المصغرة عبر oEmbed كحد أدنى
     try {
