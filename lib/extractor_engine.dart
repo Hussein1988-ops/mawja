@@ -183,9 +183,7 @@ class ExtractorEngine {
     final yt = YoutubeExplode();
     IOSink? sink;
     try {
-      final manifest = await yt.videos.streamsClient
-          .getManifest(VideoId(videoUrl))
-          .timeout(const Duration(seconds: 30));
+      final manifest = await _getManifestRobust(yt, VideoId(videoUrl));
       StreamInfo? info;
       for (final s in manifest.streams) {
         if (s.tag == tag) {
@@ -220,12 +218,49 @@ class ExtractorEngine {
     return s.isEmpty ? 'Mawja' : s;
   }
 
+  // عملاء يوتيوب بالترتيب: كل واحد يُجرَّب إذا فشل اللي قبله
+  static final List<List<YoutubeApiClient>> _ytClientSets = [
+    [YoutubeApiClient.androidVr],
+    [YoutubeApiClient.ios],
+    [YoutubeApiClient.tv],
+  ];
+
+  static Future<StreamManifest> _getManifestRobust(
+      YoutubeExplode yt, VideoId id) async {
+    Object? lastErr;
+    for (final clients in _ytClientSets) {
+      try {
+        final m = await yt.videos.streamsClient
+            .getManifest(id, ytClients: clients)
+            .timeout(const Duration(seconds: 20));
+        if (m.streams.isNotEmpty) return m;
+      } catch (e) {
+        lastErr = e;
+        // ignore: avoid_print
+        print('YT client $clients failed: $e');
+      }
+    }
+    // محاولة أخيرة بالإعدادات الافتراضية للمكتبة
+    try {
+      return await yt.videos.streamsClient
+          .getManifest(id)
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      // ignore: avoid_print
+      print('YT default failed: $e (last: $lastErr)');
+      rethrow;
+    }
+  }
+
   static Future<ExtractResult> _youtubeWithRecovery(String url) async {
     // 1) المحاولة الأساسية عبر youtube_explode_dart
     try {
       final res = await _youtube(url);
       if (!res.isEmpty) return res;
-    } catch (_) {}
+    } catch (e) {
+      // ignore: avoid_print
+      print('youtube_explode failed: $e');
+    }
 
     final videoId = _extractYoutubeId(url);
 
@@ -286,7 +321,7 @@ class ExtractorEngine {
       try {
         final res = await http
             .get(Uri.parse('$baseUrl/streams/$videoId'))
-            .timeout(const Duration(seconds: 10));
+            .timeout(const Duration(seconds: 5));
         if (res.statusCode != 200) continue;
         final decoded = jsonDecode(utf8.decode(res.bodyBytes));
         if (decoded is! Map) continue;
@@ -472,9 +507,7 @@ class ExtractorEngine {
     try {
       final video =
           await yt.videos.get(url).timeout(const Duration(seconds: 12));
-      final manifest = await yt.videos.streamsClient
-          .getManifest(video.id)
-          .timeout(const Duration(seconds: 15));
+      final manifest = await _getManifestRobust(yt, video.id);
       final base = _safeTitle(video.title);
 
       final videos = <MediaOption>[];
