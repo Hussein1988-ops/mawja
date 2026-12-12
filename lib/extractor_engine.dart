@@ -69,9 +69,18 @@ class _PageInfo {
 
 /// المحرّك الداخلي مع مزوّدات متعددة وقواعد سحابية ومحرك yt-dlp الاحتياطي
 class ExtractorEngine {
+  /// آخر أخطاء الاستخراج (تظهر بالواجهة للتشخيص)
+  static final List<String> debugErrors = [];
+  static void _logErr(String m) {
+    // ignore: avoid_print
+    print(m);
+    debugErrors.add(m.length > 160 ? m.substring(0, 160) : m);
+  }
+
   static Future<ExtractResult> extract(String url) async {
     final clean = url.trim();
     final lower = clean.toLowerCase();
+    debugErrors.clear();
 
     await RemoteExtractors.getConfig();
 
@@ -237,7 +246,7 @@ class ExtractorEngine {
       } catch (e) {
         lastErr = e;
         // ignore: avoid_print
-        print('YT client $clients failed: $e');
+        _logErr('client ${clients.first}: $e');
       }
     }
     // محاولة أخيرة بالإعدادات الافتراضية للمكتبة
@@ -247,7 +256,7 @@ class ExtractorEngine {
           .timeout(const Duration(seconds: 20));
     } catch (e) {
       // ignore: avoid_print
-      print('YT default failed: $e (last: $lastErr)');
+      _logErr('default: $e');
       rethrow;
     }
   }
@@ -259,7 +268,7 @@ class ExtractorEngine {
       if (!res.isEmpty) return res;
     } catch (e) {
       // ignore: avoid_print
-      print('youtube_explode failed: $e');
+      _logErr('explode: $e');
     }
 
     final videoId = _extractYoutubeId(url);
@@ -279,6 +288,7 @@ class ExtractorEngine {
     if (ytdlp != null && !ytdlp.isEmpty) {
       return ytdlp;
     }
+    _logErr('yt-dlp: no result');
 
     // 5) استرداد العنوان والصورة المصغرة عبر oEmbed كحد أدنى
     try {
@@ -322,7 +332,10 @@ class ExtractorEngine {
         final res = await http
             .get(Uri.parse('$baseUrl/streams/$videoId'))
             .timeout(const Duration(seconds: 5));
-        if (res.statusCode != 200) continue;
+        if (res.statusCode != 200) {
+          _logErr('piped ${Uri.parse(baseUrl).host}: ${res.statusCode}');
+          continue;
+        }
         final decoded = jsonDecode(utf8.decode(res.bodyBytes));
         if (decoded is! Map) continue;
 
