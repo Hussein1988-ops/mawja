@@ -12,6 +12,13 @@ class DownloadCancelled implements Exception {
   const DownloadCancelled();
 }
 
+/// ستريم برابط مباشر (من yt-dlp) يُستخدم كصوت للدمج مع الفيديو
+class DirectStream {
+  final String url;
+  final int size;
+  const DirectStream(this.url, this.size);
+}
+
 /// خيار تحميل واحد (فيديو / صوت / صورة / ملف)
 class MediaOption {
   final String title;
@@ -25,6 +32,7 @@ class MediaOption {
   final Object? mergeAudio; // ستريم صوت يُدمج مع الفيديو (جودات عالية)
   final bool toMp3; // تحويل الصوت إلى MP3 بعد التحميل
   final String? audioFormat; // صيغة الصوت المطلوبة (mp3, m4a, opus, ...)
+  final int size; // الحجم بالبايت (0 = غير معروف)
 
   const MediaOption({
     required this.title,
@@ -38,6 +46,7 @@ class MediaOption {
     this.mergeAudio,
     this.toMp3 = false,
     this.audioFormat,
+    this.size = 0,
   });
 }
 
@@ -177,11 +186,13 @@ class ExtractorEngine {
   static int? streamTag(Object source) =>
       source is StreamInfo ? source.tag : null;
 
-  static String? streamUrl(Object source) =>
-      source is StreamInfo ? source.url.toString() : null;
+  static String? streamUrl(Object source) => source is StreamInfo
+      ? source.url.toString()
+      : (source is DirectStream ? source.url : null);
 
-  static int streamSize(Object source) =>
-      source is StreamInfo ? source.size.totalBytes : 0;
+  static int streamSize(Object source) => source is StreamInfo
+      ? source.size.totalBytes
+      : (source is DirectStream ? source.size : 0);
 
   static Future<void> downloadYoutubeByTag(
     String videoUrl,

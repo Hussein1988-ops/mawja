@@ -17,6 +17,7 @@ class DownloadOption {
   final Object? mergeAudio; // ستريم صوت يُدمج مع الفيديو (جودات عالية)
   final bool toMp3; // تحويل الصوت إلى MP3 بعد التحميل
   final String? audioFormat; // صيغة الصوت المطلوبة
+  final int size;
 
   DownloadOption({
     required this.title,
@@ -30,6 +31,7 @@ class DownloadOption {
     this.mergeAudio,
     this.toMp3 = false,
     this.audioFormat,
+    this.size = 0,
   });
 }
 
@@ -99,6 +101,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       mergeAudio: m.mergeAudio,
       toMp3: m.toMp3,
       audioFormat: m.audioFormat ?? (m.type == 'audio' ? m.ext : null),
+      size: m.size,
       icon: icon,
     );
   }
@@ -166,14 +169,17 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
         final String? audioUrl = option.mergeAudio != null
             ? ExtractorEngine.streamUrl(option.mergeAudio!)
             : null;
+        final bool directMerge = option.mergeAudio is DirectStream;
         final int size = option.source != null
             ? ExtractorEngine.streamSize(option.source!)
-            : 0;
+            : option.size;
         final int audioSize = option.mergeAudio != null
             ? ExtractorEngine.streamSize(option.mergeAudio!)
             : 0;
         final ok = await BackgroundDownloads.enqueue(
-          kind: tag == null ? 'http' : (audioTag != null ? 'yt_merge' : 'yt'),
+          kind: tag == null
+              ? (directMerge ? 'yt_merge' : 'http')
+              : (audioTag != null ? 'yt_merge' : 'yt'),
           audioTag: audioTag,
           audioUrl: audioUrl,
           size: size,

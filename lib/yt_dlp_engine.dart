@@ -58,6 +58,47 @@ class YtDlpEngine {
           }
         }
 
+        // جودات عالية: فيديو (H.264) بدون صوت + صوت m4a ثم دمج بالخدمة
+        final aacList = list.where((f) =>
+            (f['vcodec'] ?? 'none').toString() == 'none' &&
+            (f['acodec'] ?? '').toString().startsWith('mp4a') &&
+            (f['url'] ?? '').toString().startsWith('http') &&
+            !(f['protocol'] ?? '').toString().contains('m3u8') &&
+            !(f['protocol'] ?? '').toString().contains('dash')).toList();
+        aacList.sort((a, b) => abr(b).compareTo(abr(a)));
+        int sizeOf(Map f) {
+          final v = f['filesize'] ?? f['filesize_approx'];
+          return v is num ? v.toInt() : 0;
+        }
+
+        if (aacList.isNotEmpty) {
+          final bestAudio = aacList.first;
+          final stream =
+              DirectStream(bestAudio['url'].toString(), sizeOf(bestAudio));
+          for (final f in list) {
+            final u = f['url']?.toString() ?? '';
+            if (!u.startsWith('http')) continue;
+            final proto = (f['protocol'] ?? '').toString();
+            if (proto.contains('m3u8') || proto.contains('dash')) continue;
+            if ((f['acodec'] ?? 'none').toString() != 'none') continue;
+            if (!(f['vcodec'] ?? '').toString().startsWith('avc')) continue;
+            final hh = h(f);
+            if (hh <= 0 || !seenV.add(hh)) continue;
+            videos.add(MediaOption(
+              title: 'فيديو MP4 — ${hh}p',
+              subtitle: 'جودة عالية (دمج الصوت تلقائياً)',
+              type: 'video',
+              url: u,
+              ext: 'mp4',
+              height: hh,
+              fileName: '$base [${hh}p].mp4',
+              mergeAudio: stream,
+              size: sizeOf(f),
+            ));
+          }
+          videos.sort((a, b) => b.height.compareTo(a.height));
+        }
+
         final aList = list.where((f) =>
             (f['vcodec'] ?? 'none').toString() == 'none' &&
             (f['acodec'] ?? 'none').toString() != 'none').toList();
@@ -80,6 +121,9 @@ class YtDlpEngine {
             ext: ext,
             audioFormat: ext,
             fileName: '$base.$ext',
+            size: (f['filesize'] ?? f['filesize_approx']) is num
+                ? ((f['filesize'] ?? f['filesize_approx']) as num).toInt()
+                : 0,
           ));
         }
       }
