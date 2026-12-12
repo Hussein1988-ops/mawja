@@ -1,13 +1,19 @@
 {
-  "version": 2,
+  "version": 3,
   "updated_at": "2026-12-12",
   "user_agents": {
     "desktop": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     "bot": "facebookexternalhit/1.1"
   },
   "providers": {
-    "youtube_piped_instances": [],
-    "youtube_invidious_instances": [],
+    "youtube_piped_instances": [
+      "https://pipedapi.kavin.rocks",
+      "https://api.piped.private.coffee"
+    ],
+    "youtube_invidious_instances": [
+      "https://inv.nadeko.net",
+      "https://yewtu.be"
+    ],
     "tiktok": {
       "enabled": true,
       "api_template": "https://www.tikwm.com/api/?hd=1&url={url}"
