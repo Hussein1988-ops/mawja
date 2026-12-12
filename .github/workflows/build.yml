@@ -225,13 +225,13 @@ jobs:
 
       - name: Build APK
         run: |
-          if ! flutter build apk --release; then
+          if ! flutter build apk --release --no-shrink; then
             if grep -q su3_flutter_audio_converter pubspec.yaml; then
               echo "::warning::Build with MP3 converter failed - rebuilding without it"
               cp /tmp/mp3_stub.dart lib/mp3_converter.dart
               cp /tmp/pubspec.bak pubspec.yaml
               flutter pub get
-              flutter build apk --release
+              flutter build apk --release --no-shrink
             else
               exit 1
             fi
