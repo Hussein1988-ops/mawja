@@ -123,8 +123,9 @@ class ExtractorEngine {
   static String _mb(int bytes) => '${(bytes / 1048576).toStringAsFixed(1)} MB';
 
   static String? _extractYoutubeId(String url) {
-    final parsed = VideoId.tryParse(url);
-    if (parsed != null) return parsed.value;
+    try {
+      return VideoId(url).value;
+    } catch (_) {}
     final m1 = RegExp(r'youtu\.be/([A-Za-z0-9_-]{6,})').firstMatch(url);
     if (m1 != null) return m1.group(1);
     final m2 = RegExp(r'[?&]v=([A-Za-z0-9_-]{6,})').firstMatch(url);
