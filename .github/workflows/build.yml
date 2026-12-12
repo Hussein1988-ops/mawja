@@ -193,7 +193,10 @@ jobs:
         run: echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
 
       - name: Install dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          # يوتيوب يتغير باستمرار: نحدّث المكتبة لآخر نسخة
+          flutter pub upgrade youtube_explode_dart
 
       - name: Generate app icons
         run: dart run flutter_launcher_icons
