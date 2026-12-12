@@ -322,12 +322,27 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                   const SizedBox(height: 10),
                 ],
                 if (currentList.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
                     child: Center(
-                      child: Text(
-                        'لا توجد خيارات متاحة لهذا النوع في هذا الرابط.',
-                        style: TextStyle(fontSize: 13, color: Colors.white60),
+                      child: Column(
+                        children: [
+                          const Text(
+                            'لا توجد خيارات متاحة لهذا النوع في هذا الرابط.',
+                            style:
+                                TextStyle(fontSize: 13, color: Colors.white60),
+                          ),
+                          if (ExtractorEngine.debugErrors.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: SelectableText(
+                                ExtractorEngine.debugErrors.join('\n'),
+                                textDirection: TextDirection.ltr,
+                                style: const TextStyle(
+                                    fontSize: 10, color: Colors.white38),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   )
