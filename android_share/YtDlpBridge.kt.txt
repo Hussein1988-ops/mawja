@@ -12,7 +12,8 @@ import java.util.concurrent.ConcurrentHashMap
 /** جسر yt-dlp: يستخرج روابط التحميل المباشرة (يوتيوب وغيره) ويرجعها كـ JSON — نسخة سريعة */
 object YtDlpBridge {
 
-    private val lock = Any()
+    private val initLock = Any()
+    private val updateLock = Any()
     @Volatile private var ready = false
     @Volatile private var warmStarted = false
     @Volatile private var lastForcedUpdate = 0L
@@ -26,7 +27,7 @@ object YtDlpBridge {
     private const val UPDATE_EVERY_MS = 12L * 60 * 60 * 1000
 
     private fun ensureInit(app: Context) {
-        synchronized(lock) {
+        synchronized(initLock) {
             if (!ready) {
                 YoutubeDL.getInstance().init(app)
                 ready = true
@@ -34,49 +35,50 @@ object YtDlpBridge {
         }
     }
 
-    private fun maybeUpdate(app: Context) {
+    /** تحديث yt-dlp بالخلفية: لا يمنع الاستخراج أبداً، ولا يتكرر مع كل تشغيل */
+    private fun backgroundUpdate(app: Context) {
         val sp = app.getSharedPreferences("ytdlp_bridge", Context.MODE_PRIVATE)
-        val last = sp.getLong("last_update", 0L)
-        if (System.currentTimeMillis() - last < UPDATE_EVERY_MS) return
-        synchronized(lock) {
-            try {
-                YoutubeDL.getInstance().updateYoutubeDL(app)
-                sp.edit().putLong("last_update", System.currentTimeMillis()).apply()
-            } catch (e: Throwable) {
+        val last = sp.getLong("last_attempt", 0L)
+        val now = System.currentTimeMillis()
+        if (now - last < UPDATE_EVERY_MS) return
+        sp.edit().putLong("last_attempt", now).apply()
+        Thread {
+            synchronized(updateLock) {
+                try {
+                    ensureInit(app)
+                    YoutubeDL.getInstance().updateYoutubeDL(app)
+                } catch (e: Throwable) {
+                    // فشل: نعيد المحاولة بعد ساعتين تقريباً
+                    sp.edit().putLong("last_attempt", now - UPDATE_EVERY_MS + 2L * 60 * 60 * 1000).apply()
+                }
             }
-        }
+        }.start()
     }
 
-    /** يُشغَّل عند فتح التطبيق: تهيئة + تحديث (إن لزم) بالخلفية حتى يكون أول رابط سريعاً */
+    /** يُشغَّل عند فتح التطبيق: تهيئة فقط (سريعة) + تحديث بالخلفية إن لزم */
     fun warmUp(app: Context) {
         if (warmStarted) return
         warmStarted = true
         Thread {
             try {
                 ensureInit(app)
-                maybeUpdate(app)
             } catch (e: Throwable) {
             }
+            backgroundUpdate(app)
         }.start()
     }
 
-    private fun buildRequest(url: String, fast: Boolean): YoutubeDLRequest {
+    private fun buildRequest(url: String): YoutubeDLRequest {
         val req = YoutubeDLRequest(url)
         req.addOption("--dump-single-json")
         req.addOption("--no-playlist")
         req.addOption("--no-warnings")
-        req.addOption("--socket-timeout", "15")
-        req.addOption("--retries", "1")
-        req.addOption("--extractor-retries", "1")
-        if (fast) {
-            // نتجاهل مانيفست HLS/DASH والترجمات المترجمة: أقل طلبات = أسرع
-            req.addOption("--extractor-args", "youtube:skip=hls,dash,translated_subs")
-        }
+        req.addOption("--socket-timeout", "20")
         return req
     }
 
-    private fun run(url: String, fast: Boolean): String =
-        YoutubeDL.getInstance().execute(buildRequest(url, fast)).out
+    private fun run(url: String): String =
+        YoutubeDL.getInstance().execute(buildRequest(url)).out
 
     private fun extract(app: Context, url: String): String {
         val c = cache[url]
@@ -84,25 +86,21 @@ object YtDlpBridge {
 
         ensureInit(app)
         val out: String = try {
-            run(url, true)
+            run(url)
         } catch (e1: Throwable) {
-            try {
-                run(url, false)
-            } catch (e2: Throwable) {
-                // فشل الاثنان: نحدّث yt-dlp (مرة كل 30 دقيقة) ونحاول مرة أخيرة
-                val now = System.currentTimeMillis()
-                if (now - lastForcedUpdate > 30L * 60 * 1000) {
-                    lastForcedUpdate = now
-                    synchronized(lock) {
-                        try {
-                            YoutubeDL.getInstance().updateYoutubeDL(app)
-                        } catch (e3: Throwable) {
-                        }
+            // فشل: نحدّث yt-dlp (مرة كل 30 دقيقة) ونعيد المحاولة مرة واحدة
+            val now = System.currentTimeMillis()
+            if (now - lastForcedUpdate > 30L * 60 * 1000) {
+                lastForcedUpdate = now
+                synchronized(updateLock) {
+                    try {
+                        YoutubeDL.getInstance().updateYoutubeDL(app)
+                    } catch (e3: Throwable) {
                     }
-                    run(url, false)
-                } else {
-                    throw e2
                 }
+                run(url)
+            } else {
+                throw e1
             }
         }
         if (out.contains("\"formats\"")) cache[url] = Pair(System.currentTimeMillis(), out)
