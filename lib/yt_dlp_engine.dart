@@ -10,10 +10,11 @@ class YtDlpEngine {
       s.replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), ' ').trim();
 
   static Future<ExtractResult?> extractFallback(String url) async {
+    final sw = Stopwatch()..start();
     try {
       final raw = await _ch
           .invokeMethod<String>('extract', {'url': url})
-          .timeout(const Duration(seconds: 90));
+          .timeout(const Duration(seconds: 60));
       if (raw == null || raw.trim().isEmpty) return null;
       final start = raw.indexOf('{');
       if (start < 0) return null;
@@ -144,7 +145,7 @@ class YtDlpEngine {
           title: title, videos: videos, audios: audios, images: images);
       return res.isEmpty ? null : res;
     } catch (e) {
-      ExtractorEngine.logError('yt-dlp: $e');
+      ExtractorEngine.logError('yt-dlp (${sw.elapsed.inSeconds}s): $e');
       return null;
     }
   }

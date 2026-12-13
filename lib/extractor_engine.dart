@@ -300,6 +300,17 @@ class ExtractorEngine {
     final ytdlpFirst = await YtDlpEngine.extractFallback(url);
     if (ytdlpFirst != null && !ytdlpFirst.isEmpty) return ytdlpFirst;
 
+    // باقي المزوّدات القديمة: لا تتجاوز 25 ثانية بالمجموع
+    return _youtubeFallbacks(url).timeout(
+      const Duration(seconds: 25),
+      onTimeout: () {
+        _logErr('fallbacks: timeout 25s');
+        return ExtractResult();
+      },
+    );
+  }
+
+  static Future<ExtractResult> _youtubeFallbacks(String url) async {
     await RemoteExtractors.getConfig();
 
     // 1) المحاولة الأساسية عبر youtube_explode_dart
