@@ -87,17 +87,39 @@ class ExtractorEngine {
     debugErrors.add(m.length > 160 ? m.substring(0, 160) : m);
   }
 
-  static Future<ExtractResult> extract(String url) async {
+  // كاش لنتائج الاستخراج (10 دقائق) + منع تكرار نفس الطلب إذا كان قيد التنفيذ
+  static final Map<String, MapEntry<DateTime, ExtractResult>> _resultCache = {};
+  static final Map<String, Future<ExtractResult>> _inflight = {};
+
+  static Future<ExtractResult> extract(String url) {
+    final key = url.trim();
+    final c = _resultCache[key];
+    if (c != null && DateTime.now().difference(c.key).inMinutes < 10) {
+      return Future.value(c.value);
+    }
+    final running = _inflight[key];
+    if (running != null) return running;
+    final f = _extractImpl(url).then((res) {
+      if (!res.isEmpty && (res.videos.isNotEmpty || res.audios.isNotEmpty)) {
+        _resultCache[key] = MapEntry(DateTime.now(), res);
+      }
+      return res;
+    }).whenComplete(() => _inflight.remove(key));
+    _inflight[key] = f;
+    return f;
+  }
+
+  static Future<ExtractResult> _extractImpl(String url) async {
     final clean = url.trim();
     final lower = clean.toLowerCase();
     debugErrors.clear();
 
-    await RemoteExtractors.getConfig();
-
-    // 1) يوتيوب: سلسلة مزوّدات متدرجة (المكتبة -> Piped -> Invidious -> yt-dlp -> oEmbed)
+    // 1) يوتيوب: yt-dlp أولاً مباشرة (بدون انتظار تحميل الإعدادات البعيدة)
     if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
       return _youtubeWithRecovery(clean);
     }
+
+    await RemoteExtractors.getConfig();
 
     // 2) رابط ملف مباشر بامتداد معروف
     final direct = _direct(clean);
@@ -253,7 +275,7 @@ class ExtractorEngine {
       try {
         final m = await yt.videos.streamsClient
             .getManifest(id, ytClients: clients)
-            .timeout(const Duration(seconds: 20));
+            .timeout(const Duration(seconds: 8));
         if (m.streams.isNotEmpty) return m;
       } catch (e) {
         lastErr = e;
@@ -265,7 +287,7 @@ class ExtractorEngine {
     try {
       return await yt.videos.streamsClient
           .getManifest(id)
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 8));
     } catch (e) {
       // ignore: avoid_print
       _logErr('default: $e');
@@ -277,6 +299,8 @@ class ExtractorEngine {
     // 0) yt-dlp الأصلي أولاً (الأكثر موثوقية ويتحدث تلقائياً)
     final ytdlpFirst = await YtDlpEngine.extractFallback(url);
     if (ytdlpFirst != null && !ytdlpFirst.isEmpty) return ytdlpFirst;
+
+    await RemoteExtractors.getConfig();
 
     // 1) المحاولة الأساسية عبر youtube_explode_dart
     try {
