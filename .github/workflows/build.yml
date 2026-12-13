@@ -211,6 +211,34 @@ jobs:
           print(open(p, encoding='utf-8').read()[-900:])
           PY
 
+      - name: Disable R8 for yt-dlp (keep rules)
+        run: |
+          cat > android/app/proguard-rules.pro <<'EOF'
+          -dontobfuscate
+          -dontoptimize
+          -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations
+          -keep class com.yausername.** { *; }
+          -keep class com.fasterxml.jackson.** { *; }
+          -keep class org.apache.commons.** { *; }
+          -keep class kotlin.Metadata { *; }
+          -dontwarn **
+          EOF
+          python3 - <<'PY'
+          import os, re
+          p = 'android/app/build.gradle.kts' if os.path.exists('android/app/build.gradle.kts') else 'android/app/build.gradle'
+          kts = p.endswith('.kts')
+          s = open(p, encoding='utf-8').read()
+          if 'proguard-rules.pro' not in s:
+              if kts:
+                  add = '            isMinifyEnabled = false\n            isShrinkResources = false\n            proguardFiles("proguard-rules.pro")\n'
+              else:
+                  add = '            minifyEnabled false\n            shrinkResources false\n            proguardFiles "proguard-rules.pro"\n'
+              s, n = re.subn(r'(^\s*release\s*\{[ \t]*\n)', lambda m: m.group(1) + add, s, count=1, flags=re.M)
+              print('release block patched:', n)
+              open(p, 'w', encoding='utf-8').write(s)
+          print(open(p, encoding='utf-8').read())
+          PY
+
       - name: Fix Java/Kotlin target mismatch (receive_sharing_intent)
         run: echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
 
