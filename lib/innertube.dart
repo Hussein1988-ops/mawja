@@ -205,7 +205,7 @@ class InnerTube {
 
         out.add(YtStream(
           itag: (f['itag'] as num?)?.toInt() ?? 0,
-          url: url,
+          url: '$url#mawja_ua=${Uri.encodeComponent(c.ua)}',
           mime: mime,
           codecs: codecs,
           width: (f['width'] as num?)?.toInt() ?? 0,
