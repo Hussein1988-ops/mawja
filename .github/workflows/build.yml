@@ -198,7 +198,7 @@ jobs:
               p = 'android/app/build.gradle.kts'
           s = open(p, encoding='utf-8').read()
           if 'youtubedl-android' not in s:
-              dep = '    implementation("io.github.junkfood02.youtubedl-android:library:0.17.2")\n'
+              dep = '    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")\n'
               m = re.search(r'^dependencies\s*\{[ \t]*\n', s, re.M)
               if m:
                   s = s[:m.end()] + dep + s[m.end():]
