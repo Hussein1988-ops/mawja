@@ -478,28 +478,28 @@ class ExtractorEngine {
 
   static Future<ExtractResult> _youtubeWithRecovery(String url) async {
     final sw = Stopwatch()..start();
-    // 00) InnerTube المباشر (ثواني قليلة، بدون بايثون): المسار الأسرع
-    _logErr('[1] innertube start');
-    try {
-      final fast = await _youtubeInnerTube(url);
-      if (fast != null && (fast.videos.isNotEmpty || fast.audios.isNotEmpty)) {
-        _logErr('[1] innertube OK ${sw.elapsed.inSeconds}s');
-        return fast;
-      }
-      _logErr('[1] innertube empty ${sw.elapsed.inSeconds}s');
-    } catch (e) {
-      _logErr('[1] innertube fail ${sw.elapsed.inSeconds}s: $e');
-    }
-    _logErr('[2] yt-dlp start');
-
-    // 0) yt-dlp الأصلي (أبطأ لكنه أشمل ويتحدث تلقائياً)
+    // 1) yt-dlp أولاً: روابطه هي اللي ثبت أن مُحمِّل Hu92 يقبلها
+    _logErr('[1] yt-dlp start');
     final ytdlpFirst = await YtDlpEngine.extractFallback(url);
-    _logErr('[2] yt-dlp done ${sw.elapsed.inSeconds}s '
+    _logErr('[1] yt-dlp done ${sw.elapsed.inSeconds}s '
         'v=${ytdlpFirst?.videos.length ?? 0} a=${ytdlpFirst?.audios.length ?? 0}');
     // نقبل النتيجة فقط إذا فيها فيديو/صوت (الصورة المصغرة وحدها ما تكفي)
     if (ytdlpFirst != null &&
         (ytdlpFirst.videos.isNotEmpty || ytdlpFirst.audios.isNotEmpty)) {
       return ytdlpFirst;
+    }
+
+    // 2) InnerTube المباشر (مع فحص الرابط قبل العرض حتى لا نعرض خيارات 403)
+    _logErr('[2] innertube start');
+    try {
+      final fast = await _youtubeInnerTube(url);
+      if (fast != null && (fast.videos.isNotEmpty || fast.audios.isNotEmpty)) {
+        _logErr('[2] innertube OK ${sw.elapsed.inSeconds}s');
+        return fast;
+      }
+      _logErr('[2] innertube empty ${sw.elapsed.inSeconds}s');
+    } catch (e) {
+      _logErr('[2] innertube fail ${sw.elapsed.inSeconds}s: $e');
     }
 
     // باقي المزوّدات القديمة: لا تتجاوز 25 ثانية بالمجموع
