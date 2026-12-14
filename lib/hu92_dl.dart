@@ -37,8 +37,25 @@ class Hu92Headers {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
+  static const _uaTag = 'mawja_ua=';
+
+  /// يزيل وسم الـ User-Agent (fragment) من الرابط قبل الطلب
+  static String clean(String url) {
+    final i = url.indexOf('#$_uaTag');
+    return i < 0 ? url : url.substring(0, i);
+  }
+
   static Map<String, String> forUrl(String url) {
     final uri = Uri.tryParse(url);
+    // User-Agent الأصلي الذي أنتج به المستخرج هذا الرابط (الأدق دائماً)
+    final frag = uri?.fragment ?? '';
+    if (frag.startsWith(_uaTag) && frag.length > _uaTag.length) {
+      return {
+        'User-Agent': frag.substring(_uaTag.length),
+        'Accept': '*/*',
+        'Accept-Encoding': 'identity',
+      };
+    }
     final host = uri?.host ?? '';
     final client = uri?.queryParameters['c'] ?? '';
     String ua = _desktop;
@@ -108,6 +125,7 @@ class Hu92Downloader {
     final dio = _dio();
     final token = CancelToken();
     final h = {...Hu92Headers.forUrl(url), ...?headers};
+    final cleanUrl = Hu92Headers.clean(url);
 
     // مراقب الإلغاء: يقطع الطلب الجاري فوراً
     final watcher = Timer.periodic(const Duration(milliseconds: 400), (_) {
@@ -122,7 +140,7 @@ class Hu92Downloader {
       var failures = 0;
 
       // لو الحجم غير معروف نسأل السيرفر بطلب Range صغير
-      if (total <= 0) total = await _probeSize(dio, url, h, token);
+      if (total <= 0) total = await _probeSize(dio, cleanUrl, h, token);
 
       while (true) {
         if (isCancelled()) throw const Hu92Cancelled();
@@ -139,7 +157,7 @@ class Hu92Downloader {
 
         try {
           final res = await dio.get<ResponseBody>(
-            url,
+            cleanUrl,
             cancelToken: token,
             options: Options(
               responseType: ResponseType.stream,
