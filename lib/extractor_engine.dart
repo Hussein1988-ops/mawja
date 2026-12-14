@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import 'hu92_dl.dart' show Hu92Headers;
 import 'innertube.dart' as it;
 import 'mp3_converter.dart';
 import 'remote_extractors.dart';
@@ -303,6 +304,28 @@ class ExtractorEngine {
     }
   }
 
+  /// يتأكد أن رابط googlevideo يقبل التحميل فعلاً (بنفس ترويسات المُحمِّل)
+  /// حتى لا نعرض خيارات تفشل بـ403 بعد الضغط عليها
+  static Future<bool> _urlAccepts(String url) async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final req = await c.getUrl(Uri.parse(url));
+      Hu92Headers.forUrl(url).forEach((k, v) => req.headers.set(k, v));
+      req.headers.set('Range', 'bytes=0-0');
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      final ok = resp.statusCode == 200 || resp.statusCode == 206;
+      await resp.drain<void>().timeout(const Duration(seconds: 3),
+          onTimeout: () {});
+      if (!ok) _logErr('[1] probe HTTP ${resp.statusCode}');
+      return ok;
+    } catch (e) {
+      _logErr('[1] probe error: $e');
+      return false;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
   /// استخراج مباشر عبر InnerTube (عملاء أندرويد) — روابط جاهزة بدون JS
   static Future<ExtractResult?> _youtubeInnerTube(String url) async {
     final id = _extractYoutubeId(url);
@@ -439,6 +462,13 @@ class ExtractorEngine {
         ext: 'jpg',
         fileName: '$base.jpg',
       ));
+    }
+
+    // فحص رابط واحد: إن رفضه يوتيوب (403) نترك هذا المسار وننتقل لـyt-dlp
+    final probeUrl = bestAudio?.url ??
+        (muxed.isNotEmpty ? muxed.first.url : null);
+    if (probeUrl != null && !await _urlAccepts(probeUrl)) {
+      return null;
     }
 
     final res = ExtractResult(
