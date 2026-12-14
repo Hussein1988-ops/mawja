@@ -99,7 +99,11 @@ class ExtractorEngine {
     }
     final running = _inflight[key];
     if (running != null) return running;
-    final f = _extractImpl(url).then((res) {
+    final f = _extractImpl(url)
+        .timeout(const Duration(seconds: 100), onTimeout: () {
+      _logErr('extract: timeout 100s');
+      return ExtractResult();
+    }).then((res) {
       if (!res.isEmpty && (res.videos.isNotEmpty || res.audios.isNotEmpty)) {
         _resultCache[key] = MapEntry(DateTime.now(), res);
       }

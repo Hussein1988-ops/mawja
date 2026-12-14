@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'download_core.dart';
@@ -58,6 +59,9 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   String _error = '';
   bool _starting = false;
   String _statusText = '';
+  Timer? _tick;
+  int _secs = 0;
+  static const String _build = 'r5';
 
   final Map<String, List<DownloadOption>> _options = {
     'video': <DownloadOption>[],
@@ -70,6 +74,12 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   void initState() {
     super.initState();
     _fetchOptions();
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
   }
 
   IconData _iconForHeight(int h) {
@@ -110,10 +120,16 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
     setState(() {
       _loading = true;
       _error = '';
+      _secs = 0;
+    });
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _loading) setState(() => _secs++);
     });
 
     try {
-      final r = await ExtractorEngine.extract(widget.url);
+      final r = await ExtractorEngine.extract(widget.url)
+          .timeout(const Duration(seconds: 110));
       if (r.isEmpty) throw Exception('لم يتم العثور على وسائط في الرابط');
 
       if (!mounted) return;
@@ -141,6 +157,8 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
         _error =
             'تعذر استخراج الرابط. تأكد أن الفيديو أو الملف عام (ليس خاصاً) وأن الرابط صحيح، ثم أعد المحاولة.\nالسبب: $detail';
       });
+    } finally {
+      _tick?.cancel();
     }
   }
 
@@ -286,10 +304,16 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
               if (_loading) ...[
                 const Center(child: MawjaLogo(size: 56)),
                 const SizedBox(height: 12),
-                const Center(
+                Center(
                   child: Text(
-                    'جاري جلب الخيارات المتاحة...',
-                    style: TextStyle(fontSize: 13, color: Color(0xFF00D2FF)),
+                    'جاري جلب الخيارات المتاحة... ($_secs ث)',
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF00D2FF)),
+                  ),
+                ),
+                Center(
+                  child: Text(
+                    'نسخة $_build',
+                    style: const TextStyle(fontSize: 10, color: Colors.white30),
                   ),
                 ),
                 const SizedBox(height: 12),
