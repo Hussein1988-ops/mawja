@@ -34,7 +34,7 @@ object YtDlpBridge {
     private const val UPDATE_EVERY_MS = 12L * 60 * 60 * 1000
 
     private const val FAST_KILL_MS = 25_000L
-    private const val SLOW_KILL_MS = 35_000L
+    private const val SLOW_KILL_MS = 45_000L
     private const val LOCK_WAIT_MS = 20_000L
 
     private fun ensureInit(app: Context) {
@@ -137,14 +137,15 @@ object YtDlpBridge {
             var out = ""
             var firstErr: Throwable? = null
             try {
-                out = run(url, true, FAST_KILL_MS)
+                // الإعدادات الافتراضية أولاً: مع QuickJS (نسخة 0.18.1) تعطي كل الصيغ
+                out = run(url, false, SLOW_KILL_MS)
             } catch (e: Throwable) {
                 firstErr = e
             }
             if (!usable(out)) {
-                // المحاولة الثانية بالإعدادات الافتراضية (أبطأ لكن أشمل)
+                // احتياط: عميل android_vr بدون player.js
                 try {
-                    out = run(url, false, SLOW_KILL_MS)
+                    out = run(url, true, FAST_KILL_MS)
                 } catch (e: Throwable) {
                     throw firstErr ?: e
                 }
