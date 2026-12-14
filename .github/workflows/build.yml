@@ -46,7 +46,7 @@ jobs:
           mkdir -p android/app/src/main/kotlin
           find android/app/src/main -name 'MainActivity.kt' -delete
           find android/app/src/main -name 'MainActivity.java' -delete
-          for f in MainActivity ShareActivity DownloadBridge DownloadService YtDlpBridge; do
+          for f in MainActivity ShareActivity DownloadBridge DownloadService YtDlpBridge InstagramLoginActivity; do
             src="android_share/$f.kt.txt"
             [ -f "$src" ] || src="android_share/$f.kt"
             [ -f "$src" ] || { echo "MISSING FILE: $f"; ls -la android_share; exit 1; }
@@ -112,6 +112,16 @@ jobs:
                   android:foregroundServiceType="dataSync" />
               '''
               m = m.replace('</application>', svc + '</application>', 1)
+
+          if '.InstagramLoginActivity' not in m:
+              igact = '''
+              <activity
+                  android:name=".InstagramLoginActivity"
+                  android:exported="false"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:configChanges="orientation|screenSize|keyboardHidden" />
+              '''
+              m = m.replace('</application>', igact + '</application>', 1)
 
           if 'com.ryanheise.audioservice.AudioService' not in m:
               aud = '''
