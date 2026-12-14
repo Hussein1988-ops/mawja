@@ -14,6 +14,7 @@ object YtDlpBridge {
 
     private val initLock = Any()
     private val updateLock = Any()
+    private val extractLock = Any()
     @Volatile private var ready = false
     @Volatile private var warmStarted = false
     @Volatile private var lastForcedUpdate = 0L
@@ -77,34 +78,60 @@ object YtDlpBridge {
         return req
     }
 
-    private fun run(url: String): String =
-        YoutubeDL.getInstance().execute(buildRequest(url)).out
+    /** يشغّل yt-dlp ويقتل العملية تلقائياً بعد 55 ثانية حتى لا تتراكم العمليات */
+    private fun run(url: String): String {
+        val pid = "ex" + System.nanoTime()
+        val killer = Thread {
+            try {
+                Thread.sleep(55000)
+                YoutubeDL.getInstance().destroyProcessById(pid)
+            } catch (e: Throwable) {
+            }
+        }
+        killer.isDaemon = true
+        killer.start()
+        try {
+            return YoutubeDL.getInstance().execute(buildRequest(url), pid, null).out
+        } finally {
+            killer.interrupt()
+        }
+    }
 
     private fun extract(app: Context, url: String): String {
         val c = cache[url]
         if (c != null && System.currentTimeMillis() - c.first < CACHE_MS) return c.second
 
+        val enqueued = System.currentTimeMillis()
         ensureInit(app)
-        val out: String = try {
-            run(url)
-        } catch (e1: Throwable) {
-            // فشل: نحدّث yt-dlp (مرة كل 30 دقيقة) ونعيد المحاولة مرة واحدة
-            val now = System.currentTimeMillis()
-            if (now - lastForcedUpdate > 30L * 60 * 1000) {
-                lastForcedUpdate = now
-                synchronized(updateLock) {
-                    try {
-                        YoutubeDL.getInstance().updateYoutubeDL(app)
-                    } catch (e3: Throwable) {
-                    }
-                }
-                run(url)
-            } else {
-                throw e1
+        // عملية استخراج واحدة فقط بنفس الوقت: لا تتراكم عمليات بايثون
+        synchronized(extractLock) {
+            if (System.currentTimeMillis() - enqueued > 65000) {
+                throw RuntimeException("stale request (queued too long)")
             }
+            val c2 = cache[url]
+            if (c2 != null && System.currentTimeMillis() - c2.first < CACHE_MS) return c2.second
+
+            val out: String = try {
+                run(url)
+            } catch (e1: Throwable) {
+                // فشل: نحدّث yt-dlp (مرة كل 30 دقيقة) ونعيد المحاولة مرة واحدة
+                val now = System.currentTimeMillis()
+                if (now - lastForcedUpdate > 30L * 60 * 1000) {
+                    lastForcedUpdate = now
+                    synchronized(updateLock) {
+                        try {
+                            YoutubeDL.getInstance().updateYoutubeDL(app)
+                        } catch (e3: Throwable) {
+                        }
+                    }
+                    run(url)
+                } else {
+                    throw e1
+                }
+            }
+            if (out.contains("\"formats\"")) cache[url] = Pair(System.currentTimeMillis(), out)
+            return out
         }
-        if (out.contains("\"formats\"")) cache[url] = Pair(System.currentTimeMillis(), out)
-        return out
     }
 
     fun register(engine: FlutterEngine, context: Context) {
