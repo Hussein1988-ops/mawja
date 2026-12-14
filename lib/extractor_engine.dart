@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import 'innertube.dart' as it;
 import 'mp3_converter.dart';
 import 'remote_extractors.dart';
 import 'yt_dlp_engine.dart';
@@ -299,10 +300,167 @@ class ExtractorEngine {
     }
   }
 
+  /// استخراج مباشر عبر InnerTube (عملاء أندرويد) — روابط جاهزة بدون JS
+  static Future<ExtractResult?> _youtubeInnerTube(String url) async {
+    final id = _extractYoutubeId(url);
+    if (id == null || id.isEmpty) return null;
+    final info =
+        await it.InnerTube.fetch(id).timeout(const Duration(seconds: 15));
+    if (info == null || info.streams.isEmpty) return null;
+
+    final base = _safeTitle(info.title);
+    final videos = <MediaOption>[];
+    final audios = <MediaOption>[];
+    final seen = <int>{};
+
+    // 1) فيديو مدمج (صوت + صورة)
+    final muxed = info.streams
+        .where((s) => s.hasVideo && s.hasAudio && s.height > 0)
+        .toList()
+      ..sort((a, b) => b.height.compareTo(a.height));
+    final muxedHeights = <int>{};
+    for (final s in muxed) {
+      muxedHeights.add(s.height);
+      if (!seen.add(s.height)) continue;
+      final ext = s.isWebm ? 'webm' : 'mp4';
+      videos.add(MediaOption(
+        title: 'فيديو ${ext.toUpperCase()} — ${s.height}p',
+        subtitle: s.size > 0 ? '${_mb(s.size)} • صوت وصورة' : 'صوت وصورة',
+        type: 'video',
+        url: s.url,
+        ext: ext,
+        height: s.height,
+        fileName: '$base [${s.height}p].$ext',
+        size: s.size,
+      ));
+    }
+
+    // 2) أفضل صوت m4a (للدمج وللتحويل)
+    final audioOnly = info.streams
+        .where((s) => !s.hasVideo && s.hasAudio)
+        .toList()
+      ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
+    final m4a = audioOnly.where((s) => s.isMp4).toList();
+    final bestAudio = m4a.isNotEmpty
+        ? m4a.first
+        : (audioOnly.isNotEmpty ? audioOnly.first : null);
+
+    // 3) جودات عالية: فيديو H.264 بدون صوت + صوت m4a (دمج بالخدمة)
+    if (m4a.isNotEmpty) {
+      final merge = DirectStream(m4a.first.url, m4a.first.size);
+      final vOnly = info.streams
+          .where((s) =>
+              s.hasVideo &&
+              !s.hasAudio &&
+              s.isMp4 &&
+              s.codecs.toLowerCase().startsWith('avc') &&
+              s.height > 0)
+          .toList()
+        ..sort((a, b) {
+          final c = b.height.compareTo(a.height);
+          return c != 0 ? c : b.bitrate.compareTo(a.bitrate);
+        });
+      for (final v in vOnly) {
+        if (muxedHeights.contains(v.height)) continue;
+        if (!seen.add(v.height)) continue;
+        final total = v.size > 0 && m4a.first.size > 0
+            ? v.size + m4a.first.size
+            : 0;
+        videos.add(MediaOption(
+          title: 'فيديو MP4 — ${v.height}p (جودة عالية)',
+          subtitle: total > 0
+              ? '${_mb(total)} • دمج الصوت تلقائياً'
+              : 'دمج الصوت تلقائياً',
+          type: 'video',
+          url: v.url,
+          ext: 'mp4',
+          height: v.height,
+          fileName: '$base [${v.height}p].mp4',
+          mergeAudio: merge,
+          size: v.size,
+        ));
+      }
+    }
+    videos.sort((a, b) => b.height.compareTo(a.height));
+
+    // 4) خيارات الصوت
+    if (bestAudio != null && Mp3Converter.supported) {
+      final sz = bestAudio.size > 0 ? '${_mb(bestAudio.size)} تقريباً' : '';
+      audios.add(MediaOption(
+        title: 'صوت MP3 (تحويل تلقائي)',
+        subtitle: 'يُحمَّل بأفضل جودة ثم يُحوَّل • $sz',
+        type: 'audio',
+        url: bestAudio.url,
+        ext: 'mp3',
+        audioFormat: 'mp3',
+        fileName: '$base.mp3',
+        toMp3: true,
+        size: bestAudio.size,
+      ));
+      audios.add(MediaOption(
+        title: 'صوت OPUS (تحويل صوتي)',
+        subtitle: 'صوت مضغوط عالي الكفاءة • $sz',
+        type: 'audio',
+        url: bestAudio.url,
+        ext: 'opus',
+        audioFormat: 'opus',
+        fileName: '$base.opus',
+        size: bestAudio.size,
+      ));
+    }
+    final seenA = <String>{};
+    for (final a in audioOnly) {
+      final ext = a.isMp4 ? 'm4a' : 'webm';
+      if (!seenA.add(ext)) continue;
+      final kbps = (a.bitrate / 1000).round();
+      audios.add(MediaOption(
+        title: kbps > 0 ? 'صوت فقط ($ext) — $kbps kbps' : 'صوت فقط ($ext)',
+        subtitle: a.size > 0 ? _mb(a.size) : 'رابط صوت مباشر',
+        type: 'audio',
+        url: a.url,
+        ext: ext,
+        audioFormat: ext,
+        fileName: '$base.$ext',
+        size: a.size,
+      ));
+    }
+
+    final images = <MediaOption>[];
+    final th = info.thumbnail;
+    if (th != null && th.startsWith('http')) {
+      images.add(MediaOption(
+        title: 'تحميل الصورة المصغرة (Original)',
+        subtitle: 'حفظ مباشر إلى مجلد التحميلات',
+        type: 'image',
+        url: th,
+        ext: 'jpg',
+        fileName: '$base.jpg',
+      ));
+    }
+
+    final res = ExtractResult(
+        title: info.title, videos: videos, audios: audios, images: images);
+    return res.isEmpty ? null : res;
+  }
+
   static Future<ExtractResult> _youtubeWithRecovery(String url) async {
-    // 0) yt-dlp الأصلي أولاً (الأكثر موثوقية ويتحدث تلقائياً)
+    // 00) InnerTube المباشر (ثواني قليلة، بدون بايثون): المسار الأسرع
+    try {
+      final fast = await _youtubeInnerTube(url);
+      if (fast != null && (fast.videos.isNotEmpty || fast.audios.isNotEmpty)) {
+        return fast;
+      }
+    } catch (e) {
+      _logErr('innertube: $e');
+    }
+
+    // 0) yt-dlp الأصلي (أبطأ لكنه أشمل ويتحدث تلقائياً)
     final ytdlpFirst = await YtDlpEngine.extractFallback(url);
-    if (ytdlpFirst != null && !ytdlpFirst.isEmpty) return ytdlpFirst;
+    // نقبل النتيجة فقط إذا فيها فيديو/صوت (الصورة المصغرة وحدها ما تكفي)
+    if (ytdlpFirst != null &&
+        (ytdlpFirst.videos.isNotEmpty || ytdlpFirst.audios.isNotEmpty)) {
+      return ytdlpFirst;
+    }
 
     // باقي المزوّدات القديمة: لا تتجاوز 25 ثانية بالمجموع
     return _youtubeFallbacks(url).timeout(
