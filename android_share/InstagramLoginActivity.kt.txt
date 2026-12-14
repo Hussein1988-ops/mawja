@@ -1,0 +1,111 @@
+package __PACKAGE__
+
+import android.app.Activity
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+
+/**
+ * شاشة تسجيل دخول إنستغرام (WebView أصلي): بعد الدخول يحفظ الكوكيز بصيغة Netscape
+ * بملف خاص بالتطبيق، ويستخدمه yt-dlp لتحميل ريلز/منشورات تتطلب حساباً.
+ */
+class InstagramLoginActivity : Activity() {
+
+    private lateinit var web: WebView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.BLACK)
+        root.fitsSystemWindows = true
+
+        val tip = TextView(this)
+        tip.text = "سجّل دخولك بإنستغرام ثم اضغط «حفظ». يُفضّل استخدام حساب ثانوي."
+        tip.setTextColor(Color.WHITE)
+        tip.textSize = 14f
+        tip.gravity = Gravity.CENTER
+        tip.setPadding(24, 24, 24, 24)
+        root.addView(tip)
+
+        web = WebView(this)
+        val s = web.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.userAgentString =
+            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(web, true)
+        web.webViewClient = WebViewClient()
+        root.addView(
+            web,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
+        val save = Button(this)
+        save.text = "حفظ (بعد تسجيل الدخول)"
+        save.setOnClickListener { saveCookies() }
+        root.addView(
+            save,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        setContentView(root)
+        web.loadUrl("https://www.instagram.com/accounts/login/")
+    }
+
+    private fun saveCookies() {
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        val raw = cm.getCookie("https://www.instagram.com") ?: ""
+        if (!raw.contains("sessionid=")) {
+            Toast.makeText(this, "لم يتم تسجيل الدخول بعد", Toast.LENGTH_LONG).show()
+            return
+        }
+        val sb = StringBuilder("# Netscape HTTP Cookie File\n")
+        for (part in raw.split(";")) {
+            val kv = part.trim()
+            val i = kv.indexOf('=')
+            if (i <= 0) continue
+            val name = kv.substring(0, i)
+            val value = kv.substring(i + 1)
+            sb.append(".instagram.com\tTRUE\t/\tTRUE\t2147483647\t")
+                .append(name).append('\t').append(value).append('\n')
+        }
+        try {
+            YtDlpBridge.cookieFile(this).writeText(sb.toString())
+            Toast.makeText(this, "تم حفظ حساب إنستغرام ✅", Toast.LENGTH_LONG).show()
+            setResult(RESULT_OK)
+            finish()
+        } catch (e: Throwable) {
+            Toast.makeText(this, "تعذر الحفظ: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onBackPressed() {
+        if (::web.isInitialized && web.canGoBack()) web.goBack() else super.onBackPressed()
+    }
+
+    override fun onDestroy() {
+        if (::web.isInitialized) web.destroy()
+        super.onDestroy()
+    }
+}
