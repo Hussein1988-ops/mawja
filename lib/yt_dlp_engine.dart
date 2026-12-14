@@ -9,6 +9,20 @@ class YtDlpEngine {
   static String _safe(String s) =>
       s.replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), ' ').trim();
 
+  /// يلصق User-Agent الذي أنتج به yt-dlp الرابط (http_headers) كـ fragment؛
+  /// مُحمِّل Hu92 يقرؤه ويحذفه قبل الطلب (الـ fragment لا يُرسل للسيرفر أصلاً)
+  static String _urlOf(Map f) {
+    final u = f['url']?.toString() ?? '';
+    final hh = f['http_headers'];
+    if (u.startsWith('http') && hh is Map) {
+      final ua = (hh['User-Agent'] ?? hh['user-agent'])?.toString();
+      if (ua != null && ua.isNotEmpty) {
+        return '$u#mawja_ua=${Uri.encodeComponent(ua)}';
+      }
+    }
+    return u;
+  }
+
   static Future<ExtractResult?> extractFallback(String url) async {
     final sw = Stopwatch()..start();
     try {
@@ -37,7 +51,7 @@ class YtDlpEngine {
         list.sort((a, b) => h(b).compareTo(h(a)));
 
         for (final f in list) {
-          final u = f['url']?.toString() ?? '';
+          final u = _urlOf(f);
           if (!u.startsWith('http')) continue;
           final proto = (f['protocol'] ?? '').toString();
           if (proto.contains('m3u8') || proto.contains('dash')) continue;
@@ -75,9 +89,9 @@ class YtDlpEngine {
         if (aacList.isNotEmpty) {
           final bestAudio = aacList.first;
           final stream =
-              DirectStream(bestAudio['url'].toString(), sizeOf(bestAudio));
+              DirectStream(_urlOf(bestAudio), sizeOf(bestAudio));
           for (final f in list) {
-            final u = f['url']?.toString() ?? '';
+            final u = _urlOf(f);
             if (!u.startsWith('http')) continue;
             final proto = (f['protocol'] ?? '').toString();
             if (proto.contains('m3u8') || proto.contains('dash')) continue;
@@ -105,7 +119,7 @@ class YtDlpEngine {
             (f['acodec'] ?? 'none').toString() != 'none').toList();
         aList.sort((a, b) => abr(b).compareTo(abr(a)));
         for (final f in aList) {
-          final u = f['url']?.toString() ?? '';
+          final u = _urlOf(f);
           if (!u.startsWith('http')) continue;
           final proto = (f['protocol'] ?? '').toString();
           if (proto.contains('m3u8') || proto.contains('dash')) continue;
