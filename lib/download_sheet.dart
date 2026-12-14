@@ -61,7 +61,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   String _statusText = '';
   Timer? _tick;
   int _secs = 0;
-  static const String _build = 'r5';
+  static const String _build = 'r6';
 
   final Map<String, List<DownloadOption>> _options = {
     'video': <DownloadOption>[],
@@ -154,8 +154,11 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
       final detail = describeError(e);
       setState(() {
         _loading = false;
+        final trace = ExtractorEngine.debugErrors.isEmpty
+            ? '(لا توجد سجلات من المحرك)'
+            : ExtractorEngine.debugErrors.join('\n');
         _error =
-            'تعذر استخراج الرابط. تأكد أن الفيديو أو الملف عام (ليس خاصاً) وأن الرابط صحيح، ثم أعد المحاولة.\nالسبب: $detail';
+            'تعذر استخراج الرابط. تأكد أن الفيديو أو الملف عام (ليس خاصاً) وأن الرابط صحيح، ثم أعد المحاولة.\nالسبب: $detail\n\nنسخة $_build\n$trace';
       });
     } finally {
       _tick?.cancel();
