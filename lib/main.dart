@@ -14,6 +14,7 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'download_core.dart';
 import 'download_sheet.dart';
 import 'download_worker.dart';
+import 'engine_panel.dart';
 import 'downloads_panel.dart';
 import 'hu92_dl.dart';
 import 'settings_store.dart';
@@ -512,6 +513,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ],
         ),
         actions: [
+          if (Platform.isAndroid)
+            IconButton(
+              tooltip: 'محرك التحميل وإنستغرام',
+              onPressed: () => showEngineSheet(context),
+              icon: const Icon(Icons.tune_rounded, size: 22, color: kCyan),
+            ),
           IconButton(
             tooltip: 'البحث عن تحديث',
             onPressed: _isCheckingUpdate ? null : _checkForUpdates,
