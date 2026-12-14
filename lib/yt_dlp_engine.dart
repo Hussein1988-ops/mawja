@@ -23,6 +23,18 @@ class YtDlpEngine {
     return u;
   }
 
+  /// نسخة yt-dlp ونتيجة آخر تحديث (للتشخيص بسجل الواجهة)
+  static Future<String> info() async {
+    try {
+      final r = await _ch
+          .invokeMethod<String>('info')
+          .timeout(const Duration(seconds: 5));
+      return r ?? '?';
+    } catch (e) {
+      return 'info error: $e';
+    }
+  }
+
   static Future<ExtractResult?> extractFallback(String url) async {
     final sw = Stopwatch()..start();
     try {

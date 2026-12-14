@@ -83,6 +83,8 @@ class ExtractorEngine {
   /// آخر أخطاء الاستخراج (تظهر بالواجهة للتشخيص)
   static final List<String> debugErrors = [];
   static void logError(String m) => _logErr(m);
+  /// يمسح كاش النتائج (بعد تحديث المحرك أو تغيير حساب إنستغرام)
+  static void clearCache() => _resultCache.clear();
   static void _logErr(String m) {
     // ignore: avoid_print
     print(m);
@@ -133,6 +135,17 @@ class ExtractorEngine {
     // 2) رابط ملف مباشر بامتداد معروف
     final direct = _direct(clean);
     if (direct != null) return direct;
+
+    // إنستغرام: الصفحة العامة تعطي صورة الغلاف فقط، لذلك نجرب yt-dlp أولاً
+    // (ويستخدم حساب إنستغرام المربوط من زر ⚙ إن وُجد)
+    if (lower.contains('instagram.com')) {
+      final ig = await YtDlpEngine.extractFallback(clean);
+      if (ig != null && (ig.videos.isNotEmpty || ig.audios.isNotEmpty)) {
+        return ig;
+      }
+      _logErr('إنستغرام: لم يُستخرج فيديو. إن كان يتطلب دخولاً فاربط حسابك '
+          'من زر ⚙ أعلى الشاشة الرئيسية.');
+    }
 
     // 3) مواقع لها مزوّد خاص (تيك توك، X، فيميو، تيليجرام)
     if (_hasDedicatedProvider(lower)) {
@@ -483,6 +496,11 @@ class ExtractorEngine {
     final ytdlpFirst = await YtDlpEngine.extractFallback(url);
     _logErr('[1] yt-dlp done ${sw.elapsed.inSeconds}s '
         'v=${ytdlpFirst?.videos.length ?? 0} a=${ytdlpFirst?.audios.length ?? 0}');
+    if (ytdlpFirst == null ||
+        (ytdlpFirst.videos.isEmpty && ytdlpFirst.audios.isEmpty) ||
+        ytdlpFirst.audios.isEmpty) {
+      _logErr('[1] ${await YtDlpEngine.info()}');
+    }
     // نقبل النتيجة فقط إذا فيها فيديو/صوت (الصورة المصغرة وحدها ما تكفي)
     if (ytdlpFirst != null &&
         (ytdlpFirst.videos.isNotEmpty || ytdlpFirst.audios.isNotEmpty)) {
