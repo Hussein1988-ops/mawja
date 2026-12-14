@@ -109,7 +109,10 @@ class ExtractorEngine {
         _resultCache[key] = MapEntry(DateTime.now(), res);
       }
       return res;
-    }).whenComplete(() => _inflight.remove(key));
+    }).whenComplete(() {
+      // مهم: بدون return — remove يرجع نفس الـFuture فيصير الانتظار على نفسه للأبد
+      _inflight.remove(key);
+    });
     _inflight[key] = f;
     return f;
   }
