@@ -1,22 +1,25 @@
 package __PACKAGE__
 
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
 /**
- * جسر yt-dlp (نسخة مُصلَحة):
- *  - محاولة سريعة بعميل android_vr بدون player.js (لا تحتاج JS runtime ولا PO token)
- *  - محاولة ثانية بالإعدادات الافتراضية فقط إذا فشلت الأولى
- *  - التحديث بالخلفية لا يمسك أي قفل ولا يمنع الاستخراج أبداً
- *  - الانتظار على القفل محدود (لا تتراكم الطلبات خلف عملية عالقة)
+ * جسر yt-dlp (نسخة 4):
+ *  - استخراج بعملاء yt-dlp الافتراضية ثم tv,visionos (يوتيوب)
+ *  - زر تحديث المحرك من داخل التطبيق (method: update)
+ *  - حساب إنستغرام: كوكيز Netscape بملف خاص يُمرَّر لـ yt-dlp لروابط إنستغرام
  */
 object YtDlpBridge {
 
@@ -24,20 +27,25 @@ object YtDlpBridge {
     private val extractLock = ReentrantLock()
     @Volatile private var ready = false
     @Volatile private var warmStarted = false
+    @Volatile private var lastErr = ""
+    @Volatile private var appCtx: Context? = null
     private val main = Handler(Looper.getMainLooper())
 
-    // كاش نتائج 10 دقائق
     private val cache = ConcurrentHashMap<String, Pair<Long, String>>()
     private const val CACHE_MS = 10L * 60 * 1000
 
-    // تحديث yt-dlp مرة كل 12 ساعة فقط وبالخلفية
     private const val UPDATE_EVERY_MS = 12L * 60 * 60 * 1000
+    private const val RETRY_FAILED_UPDATE_MS = 10L * 60 * 1000
 
-    private const val FAST_KILL_MS = 25_000L
-    private const val SLOW_KILL_MS = 45_000L
+    private const val FIRST_KILL_MS = 40_000L
+    private const val SECOND_KILL_MS = 30_000L
     private const val LOCK_WAIT_MS = 20_000L
 
+    /** ملف كوكيز إنستغرام (يكتبه InstagramLoginActivity) */
+    fun cookieFile(ctx: Context): File = File(ctx.filesDir, "ig_cookies.txt")
+
     private fun ensureInit(app: Context) {
+        appCtx = app
         synchronized(initLock) {
             if (!ready) {
                 YoutubeDL.getInstance().init(app)
@@ -46,20 +54,25 @@ object YtDlpBridge {
         }
     }
 
-    /** تحديث بالخلفية: لا يمسك قفل الاستخراج، ولا يتكرر، ولا ينتظره أحد */
     private fun backgroundUpdate(app: Context) {
         val sp = app.getSharedPreferences("ytdlp_bridge", Context.MODE_PRIVATE)
         val last = sp.getLong("last_attempt", 0L)
+        val ok = sp.getBoolean("update_ok", false)
         val now = System.currentTimeMillis()
-        if (now - last < UPDATE_EVERY_MS) return
+        val wait = if (ok) UPDATE_EVERY_MS else RETRY_FAILED_UPDATE_MS
+        if (now - last < wait) return
         sp.edit().putLong("last_attempt", now).apply()
         val t = Thread {
             try {
                 ensureInit(app)
-                YoutubeDL.getInstance().updateYoutubeDL(app)
+                val r = YoutubeDL.getInstance().updateYoutubeDL(app).toString()
+                val good = r.contains("DONE") || r.contains("ALREADY")
+                sp.edit().putString("update_result", r).putBoolean("update_ok", good).apply()
             } catch (e: Throwable) {
-                // فشل: نعيد المحاولة بعد ساعتين تقريباً
-                sp.edit().putLong("last_attempt", now - UPDATE_EVERY_MS + 2L * 60 * 60 * 1000).apply()
+                sp.edit()
+                    .putString("update_result", "fail:" + (e.message ?: e.javaClass.simpleName).take(80))
+                    .putBoolean("update_ok", false)
+                    .apply()
             }
         }
         t.isDaemon = true
@@ -80,7 +93,30 @@ object YtDlpBridge {
         t.start()
     }
 
-    private fun buildRequest(url: String, fast: Boolean): YoutubeDLRequest {
+    /** تحديث يدوي من زر التطبيق: يرجع JSON فيه الحالة والنسخة قبل/بعد */
+    private fun updateNow(app: Context): String {
+        ensureInit(app)
+        if (!extractLock.tryLock(60, TimeUnit.SECONDS)) {
+            return JSONObject().put("error", "المحرك مشغول باستخراج جارٍ، أعد المحاولة بعد قليل").toString()
+        }
+        try {
+            val before = YoutubeDL.getInstance().version(app) ?: "?"
+            val status = YoutubeDL.getInstance().updateYoutubeDL(app).toString()
+            val after = YoutubeDL.getInstance().version(app) ?: "?"
+            val good = status.contains("DONE") || status.contains("ALREADY")
+            app.getSharedPreferences("ytdlp_bridge", Context.MODE_PRIVATE).edit()
+                .putString("update_result", status)
+                .putBoolean("update_ok", good)
+                .putLong("last_attempt", System.currentTimeMillis())
+                .apply()
+            cache.clear()
+            return JSONObject().put("status", status).put("before", before).put("after", after).toString()
+        } finally {
+            extractLock.unlock()
+        }
+    }
+
+    private fun buildRequest(url: String, clients: String?): YoutubeDLRequest {
         val req = YoutubeDLRequest(url)
         req.addOption("--dump-single-json")
         req.addOption("--no-playlist")
@@ -88,19 +124,21 @@ object YtDlpBridge {
         req.addOption("--socket-timeout", "15")
         req.addOption("--retries", "1")
         req.addOption("--extractor-retries", "1")
-        if (fast) {
-            // عميل Oculus/VR: روابط مباشرة بدون PO token ولا فك تشفير JS
-            // player_skip=js,configs: لا يحمّل player.js (ملف كبير وبطيء على الموبايل)
-            req.addOption(
-                "--extractor-args",
-                "youtube:player_client=android_vr;player_skip=js,configs"
-            )
+        if (clients != null) {
+            req.addOption("--extractor-args", "youtube:player_client=$clients")
+        }
+        // إنستغرام: نستخدم حسابه المربوط إن وُجد
+        val ctx = appCtx
+        if (ctx != null && url.contains("instagram.com", ignoreCase = true)) {
+            val f = cookieFile(ctx)
+            if (f.exists() && f.length() > 0) {
+                req.addOption("--cookies", f.absolutePath)
+            }
         }
         return req
     }
 
-    /** يشغّل yt-dlp ويقتل العملية بعد killMs حتى لا تعلق أو تتراكم */
-    private fun run(url: String, fast: Boolean, killMs: Long): String {
+    private fun run(url: String, clients: String?, killMs: Long): String {
         val pid = "ex" + System.nanoTime()
         val killer = Thread {
             try {
@@ -112,7 +150,9 @@ object YtDlpBridge {
         killer.isDaemon = true
         killer.start()
         try {
-            return YoutubeDL.getInstance().execute(buildRequest(url, fast), pid, null).out
+            val resp = YoutubeDL.getInstance().execute(buildRequest(url, clients), pid, null)
+            lastErr = (resp.err ?: "").replace("\n", " ").takeLast(300)
+            return resp.out
         } finally {
             killer.interrupt()
         }
@@ -121,12 +161,32 @@ object YtDlpBridge {
     private fun usable(out: String): Boolean =
         out.contains("\"formats\"") && out.contains("\"url\"")
 
+    private fun rich(out: String): Boolean {
+        return try {
+            val i = out.indexOf('{')
+            if (i < 0) return false
+            val fm = JSONObject(out.substring(i)).optJSONArray("formats") ?: return false
+            var audio = false
+            var video = false
+            for (k in 0 until fm.length()) {
+                val f = fm.optJSONObject(k) ?: continue
+                if (!f.optString("url").startsWith("http")) continue
+                val vc = f.optString("vcodec", "none")
+                val ac = f.optString("acodec", "none")
+                if (vc == "none" && ac != "none") audio = true
+                if (vc != "none") video = true
+            }
+            audio && video
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
     private fun extract(app: Context, url: String): String {
         val c = cache[url]
         if (c != null && System.currentTimeMillis() - c.first < CACHE_MS) return c.second
 
         ensureInit(app)
-        // لا ننتظر القفل للأبد: إذا ظل مشغولاً نفشل بسرعة بدل ما نعلّق الواجهة
         if (!extractLock.tryLock(LOCK_WAIT_MS, TimeUnit.MILLISECONDS)) {
             throw RuntimeException("busy: previous extraction still running")
         }
@@ -134,24 +194,32 @@ object YtDlpBridge {
             val c2 = cache[url]
             if (c2 != null && System.currentTimeMillis() - c2.first < CACHE_MS) return c2.second
 
-            var out = ""
-            var firstErr: Throwable? = null
-            try {
-                // الإعدادات الافتراضية أولاً: مع QuickJS (نسخة 0.18.1) تعطي كل الصيغ
-                out = run(url, false, SLOW_KILL_MS)
-            } catch (e: Throwable) {
-                firstErr = e
+            val isYt = url.contains("youtube.com", true) || url.contains("youtu.be", true)
+            val attempts = if (isYt) {
+                listOf<Pair<String?, Long>>(Pair(null, FIRST_KILL_MS), Pair("tv,visionos", SECOND_KILL_MS))
+            } else {
+                listOf<Pair<String?, Long>>(Pair(null, FIRST_KILL_MS))
             }
-            if (!usable(out)) {
-                // احتياط: عميل android_vr بدون player.js
+
+            var best = ""
+            var firstErr: Throwable? = null
+            for ((clients, kill) in attempts) {
                 try {
-                    out = run(url, true, FAST_KILL_MS)
+                    val o = run(url, clients, kill)
+                    if (usable(o)) {
+                        if (rich(o)) {
+                            best = o
+                            break
+                        }
+                        if (best.isEmpty()) best = o
+                    }
                 } catch (e: Throwable) {
-                    throw firstErr ?: e
+                    if (firstErr == null) firstErr = e
                 }
             }
-            if (usable(out)) cache[url] = Pair(System.currentTimeMillis(), out)
-            return out
+            if (best.isEmpty()) throw (firstErr ?: RuntimeException("no formats: $lastErr"))
+            if (rich(best)) cache[url] = Pair(System.currentTimeMillis(), best)
+            return best
         } finally {
             extractLock.unlock()
         }
@@ -159,10 +227,64 @@ object YtDlpBridge {
 
     fun register(engine: FlutterEngine, context: Context) {
         val app = context.applicationContext
+        appCtx = app
         warmUp(app)
         MethodChannel(engine.dartExecutor.binaryMessenger, "mawja/ytdlp")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "info" -> {
+                        val t = Thread {
+                            val msg = try {
+                                ensureInit(app)
+                                val v = YoutubeDL.getInstance().version(app) ?: "?"
+                                val sp = app.getSharedPreferences("ytdlp_bridge", Context.MODE_PRIVATE)
+                                "ver=$v upd=${sp.getString("update_result", "none")} err=$lastErr"
+                            } catch (e: Throwable) {
+                                "info failed: ${e.message}"
+                            }
+                            main.post { result.success(msg) }
+                        }
+                        t.isDaemon = true
+                        t.start()
+                    }
+                    "update" -> {
+                        val t = Thread {
+                            val msg = try {
+                                updateNow(app)
+                            } catch (e: Throwable) {
+                                JSONObject().put("error", (e.message ?: e.javaClass.simpleName).take(160)).toString()
+                            }
+                            main.post { result.success(msg) }
+                        }
+                        t.isDaemon = true
+                        t.start()
+                    }
+                    "igStatus" -> {
+                        val f = cookieFile(app)
+                        result.success(f.exists() && f.length() > 0)
+                    }
+                    "igLogin" -> {
+                        try {
+                            val i = Intent(app, InstagramLoginActivity::class.java)
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            app.startActivity(i)
+                            result.success(true)
+                        } catch (e: Throwable) {
+                            result.error("start_failed", e.message, null)
+                        }
+                    }
+                    "igLogout" -> {
+                        try {
+                            cookieFile(app).delete()
+                            cache.clear()
+                            val cm = CookieManager.getInstance()
+                            cm.removeAllCookies(null)
+                            cm.flush()
+                            result.success(true)
+                        } catch (e: Throwable) {
+                            result.success(false)
+                        }
+                    }
                     "extract" -> {
                         val url = call.argument<String>("url")
                         if (url == null) {
@@ -174,14 +296,14 @@ object YtDlpBridge {
                                     main.post { result.success(out) }
                                 } catch (e: Throwable) {
                                     val sb = StringBuilder()
-                                    var t: Throwable? = e
+                                    var th: Throwable? = e
                                     var i = 0
-                                    while (t != null && i < 4) {
-                                        sb.append(t.javaClass.simpleName)
+                                    while (th != null && i < 4) {
+                                        sb.append(th.javaClass.simpleName)
                                             .append(": ")
-                                            .append(t.message ?: "")
+                                            .append(th.message ?: "")
                                             .append(" | ")
-                                        t = t.cause
+                                        th = th.cause
                                         i++
                                     }
                                     val msg = sb.toString()
