@@ -8,24 +8,34 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
-/** جسر yt-dlp: يستخرج روابط التحميل المباشرة (يوتيوب وغيره) ويرجعها كـ JSON — نسخة سريعة */
+/**
+ * جسر yt-dlp (نسخة مُصلَحة):
+ *  - محاولة سريعة بعميل android_vr بدون player.js (لا تحتاج JS runtime ولا PO token)
+ *  - محاولة ثانية بالإعدادات الافتراضية فقط إذا فشلت الأولى
+ *  - التحديث بالخلفية لا يمسك أي قفل ولا يمنع الاستخراج أبداً
+ *  - الانتظار على القفل محدود (لا تتراكم الطلبات خلف عملية عالقة)
+ */
 object YtDlpBridge {
 
     private val initLock = Any()
-    private val updateLock = Any()
-    private val extractLock = Any()
+    private val extractLock = ReentrantLock()
     @Volatile private var ready = false
     @Volatile private var warmStarted = false
-    @Volatile private var lastForcedUpdate = 0L
     private val main = Handler(Looper.getMainLooper())
 
     // كاش نتائج 10 دقائق
     private val cache = ConcurrentHashMap<String, Pair<Long, String>>()
     private const val CACHE_MS = 10L * 60 * 1000
 
-    // تحديث yt-dlp مرة كل 12 ساعة فقط (وبالخلفية)، وليس مع كل تشغيل
+    // تحديث yt-dlp مرة كل 12 ساعة فقط وبالخلفية
     private const val UPDATE_EVERY_MS = 12L * 60 * 60 * 1000
+
+    private const val FAST_KILL_MS = 25_000L
+    private const val SLOW_KILL_MS = 35_000L
+    private const val LOCK_WAIT_MS = 20_000L
 
     private fun ensureInit(app: Context) {
         synchronized(initLock) {
@@ -36,54 +46,65 @@ object YtDlpBridge {
         }
     }
 
-    /** تحديث yt-dlp بالخلفية: لا يمنع الاستخراج أبداً، ولا يتكرر مع كل تشغيل */
+    /** تحديث بالخلفية: لا يمسك قفل الاستخراج، ولا يتكرر، ولا ينتظره أحد */
     private fun backgroundUpdate(app: Context) {
         val sp = app.getSharedPreferences("ytdlp_bridge", Context.MODE_PRIVATE)
         val last = sp.getLong("last_attempt", 0L)
         val now = System.currentTimeMillis()
         if (now - last < UPDATE_EVERY_MS) return
         sp.edit().putLong("last_attempt", now).apply()
-        Thread {
-            synchronized(updateLock) {
-                try {
-                    ensureInit(app)
-                    YoutubeDL.getInstance().updateYoutubeDL(app)
-                } catch (e: Throwable) {
-                    // فشل: نعيد المحاولة بعد ساعتين تقريباً
-                    sp.edit().putLong("last_attempt", now - UPDATE_EVERY_MS + 2L * 60 * 60 * 1000).apply()
-                }
+        val t = Thread {
+            try {
+                ensureInit(app)
+                YoutubeDL.getInstance().updateYoutubeDL(app)
+            } catch (e: Throwable) {
+                // فشل: نعيد المحاولة بعد ساعتين تقريباً
+                sp.edit().putLong("last_attempt", now - UPDATE_EVERY_MS + 2L * 60 * 60 * 1000).apply()
             }
-        }.start()
+        }
+        t.isDaemon = true
+        t.start()
     }
 
-    /** يُشغَّل عند فتح التطبيق: تهيئة فقط (سريعة) + تحديث بالخلفية إن لزم */
     fun warmUp(app: Context) {
         if (warmStarted) return
         warmStarted = true
-        Thread {
+        val t = Thread {
             try {
                 ensureInit(app)
             } catch (e: Throwable) {
             }
             backgroundUpdate(app)
-        }.start()
+        }
+        t.isDaemon = true
+        t.start()
     }
 
-    private fun buildRequest(url: String): YoutubeDLRequest {
+    private fun buildRequest(url: String, fast: Boolean): YoutubeDLRequest {
         val req = YoutubeDLRequest(url)
         req.addOption("--dump-single-json")
         req.addOption("--no-playlist")
         req.addOption("--no-warnings")
-        req.addOption("--socket-timeout", "20")
+        req.addOption("--socket-timeout", "15")
+        req.addOption("--retries", "1")
+        req.addOption("--extractor-retries", "1")
+        if (fast) {
+            // عميل Oculus/VR: روابط مباشرة بدون PO token ولا فك تشفير JS
+            // player_skip=js,configs: لا يحمّل player.js (ملف كبير وبطيء على الموبايل)
+            req.addOption(
+                "--extractor-args",
+                "youtube:player_client=android_vr;player_skip=js,configs"
+            )
+        }
         return req
     }
 
-    /** يشغّل yt-dlp ويقتل العملية تلقائياً بعد 55 ثانية حتى لا تتراكم العمليات */
-    private fun run(url: String): String {
+    /** يشغّل yt-dlp ويقتل العملية بعد killMs حتى لا تعلق أو تتراكم */
+    private fun run(url: String, fast: Boolean, killMs: Long): String {
         val pid = "ex" + System.nanoTime()
         val killer = Thread {
             try {
-                Thread.sleep(55000)
+                Thread.sleep(killMs)
                 YoutubeDL.getInstance().destroyProcessById(pid)
             } catch (e: Throwable) {
             }
@@ -91,46 +112,47 @@ object YtDlpBridge {
         killer.isDaemon = true
         killer.start()
         try {
-            return YoutubeDL.getInstance().execute(buildRequest(url), pid, null).out
+            return YoutubeDL.getInstance().execute(buildRequest(url, fast), pid, null).out
         } finally {
             killer.interrupt()
         }
     }
 
+    private fun usable(out: String): Boolean =
+        out.contains("\"formats\"") && out.contains("\"url\"")
+
     private fun extract(app: Context, url: String): String {
         val c = cache[url]
         if (c != null && System.currentTimeMillis() - c.first < CACHE_MS) return c.second
 
-        val enqueued = System.currentTimeMillis()
         ensureInit(app)
-        // عملية استخراج واحدة فقط بنفس الوقت: لا تتراكم عمليات بايثون
-        synchronized(extractLock) {
-            if (System.currentTimeMillis() - enqueued > 65000) {
-                throw RuntimeException("stale request (queued too long)")
-            }
+        // لا ننتظر القفل للأبد: إذا ظل مشغولاً نفشل بسرعة بدل ما نعلّق الواجهة
+        if (!extractLock.tryLock(LOCK_WAIT_MS, TimeUnit.MILLISECONDS)) {
+            throw RuntimeException("busy: previous extraction still running")
+        }
+        try {
             val c2 = cache[url]
             if (c2 != null && System.currentTimeMillis() - c2.first < CACHE_MS) return c2.second
 
-            val out: String = try {
-                run(url)
-            } catch (e1: Throwable) {
-                // فشل: نحدّث yt-dlp (مرة كل 30 دقيقة) ونعيد المحاولة مرة واحدة
-                val now = System.currentTimeMillis()
-                if (now - lastForcedUpdate > 30L * 60 * 1000) {
-                    lastForcedUpdate = now
-                    synchronized(updateLock) {
-                        try {
-                            YoutubeDL.getInstance().updateYoutubeDL(app)
-                        } catch (e3: Throwable) {
-                        }
-                    }
-                    run(url)
-                } else {
-                    throw e1
+            var out = ""
+            var firstErr: Throwable? = null
+            try {
+                out = run(url, true, FAST_KILL_MS)
+            } catch (e: Throwable) {
+                firstErr = e
+            }
+            if (!usable(out)) {
+                // المحاولة الثانية بالإعدادات الافتراضية (أبطأ لكن أشمل)
+                try {
+                    out = run(url, false, SLOW_KILL_MS)
+                } catch (e: Throwable) {
+                    throw firstErr ?: e
                 }
             }
-            if (out.contains("\"formats\"")) cache[url] = Pair(System.currentTimeMillis(), out)
+            if (usable(out)) cache[url] = Pair(System.currentTimeMillis(), out)
             return out
+        } finally {
+            extractLock.unlock()
         }
     }
 
@@ -145,7 +167,7 @@ object YtDlpBridge {
                         if (url == null) {
                             result.error("bad_args", "url missing", null)
                         } else {
-                            Thread {
+                            val t = Thread {
                                 try {
                                     val out = extract(app, url)
                                     main.post { result.success(out) }
@@ -164,7 +186,9 @@ object YtDlpBridge {
                                     val msg = sb.toString()
                                     main.post { result.error("ytdlp_failed", msg, null) }
                                 }
-                            }.start()
+                            }
+                            t.isDaemon = true
+                            t.start()
                         }
                     }
                     else -> result.notImplemented()
