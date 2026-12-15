@@ -9,15 +9,19 @@ class YtDlpEngine {
   static String _safe(String s) =>
       s.replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), ' ').trim();
 
-  /// يلصق User-Agent الذي أنتج به yt-dlp الرابط (http_headers) كـ fragment؛
-  /// مُحمِّل Hu92 يقرؤه ويحذفه قبل الطلب (الـ fragment لا يُرسل للسيرفر أصلاً)
+  /// يلصق ترويسات yt-dlp الأصلية (http_headers) كـ fragment بآخر الرابط؛
+  /// مُحمِّل Hu92 يقرؤها ويحذفها قبل الطلب (الـ fragment لا يُرسل للسيرفر أصلاً)
   static String _urlOf(Map f) {
     final u = f['url']?.toString() ?? '';
     final hh = f['http_headers'];
-    if (u.startsWith('http') && hh is Map) {
-      final ua = (hh['User-Agent'] ?? hh['user-agent'])?.toString();
-      if (ua != null && ua.isNotEmpty) {
-        return '$u#mawja_ua=${Uri.encodeComponent(ua)}';
+    if (u.startsWith('http') && hh is Map && hh.isNotEmpty) {
+      final m = <String, String>{};
+      hh.forEach((k, v) {
+        if (k != null && v != null) m[k.toString()] = v.toString();
+      });
+      if (m.isNotEmpty) {
+        final enc = base64Url.encode(utf8.encode(jsonEncode(m)));
+        return '$u#mawja_hh=$enc';
       }
     }
     return u;
