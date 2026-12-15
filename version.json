@@ -1,6 +1,6 @@
 {
-  "version": "1.0.9",
-  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.9/mawja-v1.0.9.apk",
-  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.9/Mawja-Windows-v1.0.9.zip",
-  "notes": "إصلاح تعليق التحميل، مكتبة تحميل Hu92، مشغل Hu92player مع تشغيل الصوت بالخلفية، وواجهة أبسط."
+  "version": "1.0.124",
+  "notes": "تحديث تلقائي: تحسينات التحميل ومحرك يوتيوب ودعم إنستغرام.",
+  "apk_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.124/mawja-v1.0.124.apk",
+  "windows_url": "https://github.com/Hussein1988-ops/mawja/releases/download/v1.0.124/Mawja-Windows-v1.0.124.zip"
 }
