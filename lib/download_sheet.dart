@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'download_core.dart';
 import 'extractor_engine.dart';
+import 'yt_dlp_engine.dart';
 import 'settings_store.dart';
 import 'ui_kit.dart';
 
@@ -61,7 +62,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   String _statusText = '';
   Timer? _tick;
   int _secs = 0;
-  static const String _build = 'r6';
+  static const String _build = 'r7';
 
   final Map<String, List<DownloadOption>> _options = {
     'video': <DownloadOption>[],
@@ -241,6 +242,33 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
     }
   }
 
+  Future<void> _showDiagnostics() async {
+    final info = await YtDlpEngine.info();
+    if (!mounted) return;
+    final trace = ExtractorEngine.debugErrors.isEmpty
+        ? '(لا توجد سجلات)'
+        : ExtractorEngine.debugErrors.join('\n');
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF141B2D),
+        title: const Text('تشخيص', style: TextStyle(fontSize: 16)),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            'نسخة التطبيق: $_build\n$info\n\n$trace',
+            style: const TextStyle(fontSize: 12, color: Colors.white70),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final currentList = _options[_selectedCategory] ?? <DownloadOption>[];
@@ -272,12 +300,16 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
-                'اختر صيغة ودقة التحميل',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
+              GestureDetector(
+                // ضغطة مطوّلة على العنوان = نافذة تشخيص (نسخة المحرك + مراحل الاستخراج)
+                onLongPress: _showDiagnostics,
+                child: const Text(
+                  'اختر صيغة ودقة التحميل',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
                 ),
               ),
               if (!widget.compact) ...[

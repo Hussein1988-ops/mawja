@@ -507,18 +507,7 @@ class ExtractorEngine {
       return ytdlpFirst;
     }
 
-    // 2) InnerTube المباشر (مع فحص الرابط قبل العرض حتى لا نعرض خيارات 403)
-    _logErr('[2] innertube start');
-    try {
-      final fast = await _youtubeInnerTube(url);
-      if (fast != null && (fast.videos.isNotEmpty || fast.audios.isNotEmpty)) {
-        _logErr('[2] innertube OK ${sw.elapsed.inSeconds}s');
-        return fast;
-      }
-      _logErr('[2] innertube empty ${sw.elapsed.inSeconds}s');
-    } catch (e) {
-      _logErr('[2] innertube fail ${sw.elapsed.inSeconds}s: $e');
-    }
+    // (InnerTube/android_vr أُوقف: يوتيوب صار يطلب له PO token فيعطي 403)
 
     // باقي المزوّدات القديمة: لا تتجاوز 25 ثانية بالمجموع
     return _youtubeFallbacks(url).timeout(
