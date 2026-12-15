@@ -9,6 +9,40 @@ const MethodChannel _ch = MethodChannel('mawja/ytdlp');
 const Color _cyan = Color(0xFF00D2FF);
 const Color _bg = Color(0xFF141B2D);
 
+
+/// تحديث محرك yt-dlp (يُستدعى من اللوحة ومن زر التحديث الرئيسي)
+/// يرجع {'ok': bool, 'text': String}
+Future<Map<String, dynamic>> updateEngineNow() async {
+  try {
+    final raw = await _ch
+        .invokeMethod<String>('update')
+        .timeout(const Duration(seconds: 180));
+    final j = jsonDecode(raw ?? '{}');
+    if (j is Map && j['error'] != null) {
+      return {
+        'ok': false,
+        'text': 'تعذر تحديث المحرك: ${j['error']}',
+      };
+    }
+    if (j is Map) {
+      final status = (j['status'] ?? '').toString();
+      final before = (j['before'] ?? '?').toString();
+      final after = (j['after'] ?? '?').toString();
+      ExtractorEngine.clearCache();
+      if (status.contains('DONE')) {
+        return {'ok': true, 'text': 'تم تحديث المحرك ✅ ($before ← $after)'};
+      }
+      if (status.contains('ALREADY')) {
+        return {'ok': true, 'text': 'المحرك محدّث بالفعل ✅ ($after)'};
+      }
+      return {'ok': false, 'text': 'نتيجة تحديث المحرك غير متوقعة: $status'};
+    }
+    return {'ok': false, 'text': 'رد غير مفهوم من المحرك'};
+  } catch (e) {
+    return {'ok': false, 'text': 'تعذر تحديث المحرك: $e'};
+  }
+}
+
 /// لوحة «محرك التحميل وإنستغرام»: تحديث yt-dlp من داخل التطبيق + ربط حساب إنستغرام
 Future<void> showEngineSheet(BuildContext context) {
   return showModalBottomSheet(
@@ -74,43 +108,12 @@ class _EnginePanelState extends State<_EnginePanel>
       _updating = true;
       _result = null;
     });
-    String text;
-    bool ok = true;
-    try {
-      final raw = await _ch
-          .invokeMethod<String>('update')
-          .timeout(const Duration(seconds: 180));
-      final j = jsonDecode(raw ?? '{}');
-      if (j is Map && j['error'] != null) {
-        ok = false;
-        text = 'تعذر التحديث: ${j['error']}\n'
-            'تأكد من الإنترنت (التحديث يُحمَّل من GitHub).';
-      } else if (j is Map) {
-        final status = (j['status'] ?? '').toString();
-        final before = (j['before'] ?? '?').toString();
-        final after = (j['after'] ?? '?').toString();
-        if (status.contains('DONE')) {
-          text = 'تم تحديث المحرك وتفعيله ✅\n$before ← $after';
-        } else if (status.contains('ALREADY')) {
-          text = 'المحرك محدّث بالفعل ✅ ($after)';
-        } else {
-          ok = false;
-          text = 'نتيجة غير متوقعة: $status';
-        }
-        ExtractorEngine.clearCache();
-      } else {
-        ok = false;
-        text = 'رد غير مفهوم من المحرك';
-      }
-    } catch (e) {
-      ok = false;
-      text = 'تعذر التحديث: $e';
-    }
+    final r = await updateEngineNow();
     if (!mounted) return;
     setState(() {
       _updating = false;
-      _result = text;
-      _resultOk = ok;
+      _result = r['text'] as String;
+      _resultOk = r['ok'] == true;
     });
     _refresh();
   }
