@@ -233,6 +233,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _checkForUpdates() async {
     if (mounted) setState(() => _isCheckingUpdate = true);
+    // 1) تحديث محرك التحميل (yt-dlp) داخلياً — يُفعَّل فوراً بدون تثبيت
+    String engineMsg = '';
+    if (Platform.isAndroid) {
+      final r = await updateEngineNow();
+      engineMsg = '${r['text']}\n';
+    }
+    // 2) فحص تحديث التطبيق نفسه (ينزّل الـAPK ويفتح التثبيت)
     try {
       final response = await http.get(Uri.parse(_githubVersionUrl));
       if (response.statusCode == 200) {
@@ -243,6 +250,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
         if (_isNewer(latestVersion, _appVersion)) {
           if (!mounted) return;
+          if (engineMsg.isNotEmpty) _showSnackBar(engineMsg.trim());
           if (Platform.isAndroid) {
             final String apkUrl = data['apk_url'].toString().trim();
             _showUpdateDialog(latestVersion, apkUrl, releaseNotes);
@@ -252,7 +260,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _showDesktopUpdateDialog(latestVersion, winUrl, releaseNotes);
           }
         } else {
-          _showSnackBar('✅ أنت تستخدم أحدث إصدار من تطبيق موجة ($_appVersion)');
+          _showSnackBar('$engineMsg✅ أنت تستخدم أحدث إصدار من تطبيق موجة ($_appVersion)');
         }
       } else {
         _showSnackBar('⚠️ تعذر الوصول إلى ملف التحديث على GitHub.');
@@ -515,12 +523,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         actions: [
           if (Platform.isAndroid)
             IconButton(
-              tooltip: 'محرك التحميل وإنستغرام',
+              tooltip: 'إنستغرام وإعدادات المحرك',
               onPressed: () => showEngineSheet(context),
               icon: const Icon(Icons.tune_rounded, size: 22, color: kCyan),
             ),
           IconButton(
-            tooltip: 'البحث عن تحديث',
+            tooltip: 'تحديث التطبيق والمحرك',
             onPressed: _isCheckingUpdate ? null : _checkForUpdates,
             icon: _isCheckingUpdate
                 ? const SizedBox(
