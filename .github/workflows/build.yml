@@ -19,6 +19,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Auto version (major.minor from pubspec + run number)
+        shell: bash
+        run: |
+          BASE=$(grep '^version:' pubspec.yaml | sed 's/version: *//' | cut -d+ -f1 | cut -d. -f1,2)
+          V="$BASE.${{ github.run_number }}"
+          sed -i -E "s/^version:.*/version: $V+${{ github.run_number }}/" pubspec.yaml
+          echo "Building version $V"
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -261,6 +269,19 @@ jobs:
       - name: Generate app icons
         run: dart run flutter_launcher_icons
 
+      - name: Use persistent signing key (so in-app updates install over the old app)
+        run: |
+          mkdir -p ~/.android
+          if [ -f android_share/debug.keystore.b64.txt ]; then
+            tr -d '\n\r ' < android_share/debug.keystore.b64.txt | base64 -d > ~/.android/debug.keystore
+            echo "Using persistent keystore (from text file)"
+          elif [ -f android_share/debug.keystore ]; then
+            cp android_share/debug.keystore ~/.android/debug.keystore
+            echo "Using persistent keystore"
+          else
+            echo "::warning::android_share/debug.keystore.b64.txt not found - APK signature will change every build"
+          fi
+
       - name: Build APK
         run: |
           if ! flutter build apk --release --no-shrink; then
@@ -290,12 +311,43 @@ jobs:
           name: Mawja v${{ steps.ver.outputs.v }}
           files: mawja-v${{ steps.ver.outputs.v }}.apk
 
+      - name: Update version.json (for the in-app updater)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=${{ steps.ver.outputs.v }}
+          REPO=${{ github.repository }}
+          rm -rf /tmp/repo
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" /tmp/repo
+          cd /tmp/repo
+          cat > version.json <<JSON
+          {
+            "version": "$V",
+            "notes": "تحديث تلقائي: تحسينات التحميل ومحرك يوتيوب ودعم إنستغرام.",
+            "apk_url": "https://github.com/${REPO}/releases/download/v${V}/mawja-v${V}.apk",
+            "windows_url": "https://github.com/${REPO}/releases/download/v${V}/Mawja-Windows-v${V}.zip"
+          }
+          JSON
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add version.json
+          git commit -m "Update version.json to v${V} [skip ci]" || exit 0
+          git push origin HEAD
+
   # ===================== نسخة ويندوز EXE =====================
   build-windows-exe:
     runs-on: windows-2022
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Auto version (major.minor from pubspec + run number)
+        shell: bash
+        run: |
+          BASE=$(grep '^version:' pubspec.yaml | sed 's/version: *//' | cut -d+ -f1 | cut -d. -f1,2)
+          V="$BASE.${{ github.run_number }}"
+          sed -i -E "s/^version:.*/version: $V+${{ github.run_number }}/" pubspec.yaml
+          echo "Building version $V"
 
       - name: Set up Flutter for Windows
         uses: subosito/flutter-action@v2
