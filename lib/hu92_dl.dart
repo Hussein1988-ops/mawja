@@ -10,6 +10,7 @@
 //   • سجل أخطاء (مع Stack Trace) في ملف داخل مجلد التحميلات لتسهيل التشخيص
 // ============================================================================
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 
@@ -38,17 +39,36 @@ class Hu92Headers {
       '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
   static const _uaTag = 'mawja_ua=';
+  static const _hhTag = 'mawja_hh=';
 
-  /// يزيل وسم الـ User-Agent (fragment) من الرابط قبل الطلب
+  /// يزيل وسوم الترويسات (fragment) من الرابط قبل الطلب
   static String clean(String url) {
-    final i = url.indexOf('#$_uaTag');
+    final i = url.indexOf('#mawja_');
     return i < 0 ? url : url.substring(0, i);
   }
 
   static Map<String, String> forUrl(String url) {
     final uri = Uri.tryParse(url);
-    // User-Agent الأصلي الذي أنتج به المستخرج هذا الرابط (الأدق دائماً)
     final frag = uri?.fragment ?? '';
+    // ترويسات yt-dlp الكاملة (الأدق دائماً)
+    if (frag.startsWith(_hhTag) && frag.length > _hhTag.length) {
+      try {
+        final raw = utf8.decode(
+            base64Url.decode(base64Url.normalize(frag.substring(_hhTag.length))));
+        final j = jsonDecode(raw);
+        if (j is Map) {
+          final out = <String, String>{};
+          j.forEach((k, v) {
+            final key = k.toString();
+            if (key.toLowerCase() == 'range') return;
+            out[key] = v.toString();
+          });
+          out['Accept-Encoding'] = 'identity';
+          if (out.isNotEmpty) return out;
+        }
+      } catch (_) {}
+    }
+    // User-Agent فقط (روابط InnerTube)
     if (frag.startsWith(_uaTag) && frag.length > _uaTag.length) {
       return {
         'User-Agent': frag.substring(_uaTag.length),
