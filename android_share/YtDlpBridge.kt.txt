@@ -37,8 +37,8 @@ object YtDlpBridge {
     private const val UPDATE_EVERY_MS = 12L * 60 * 60 * 1000
     private const val RETRY_FAILED_UPDATE_MS = 10L * 60 * 1000
 
-    private const val FIRST_KILL_MS = 40_000L
-    private const val SECOND_KILL_MS = 30_000L
+    private const val FIRST_KILL_MS = 80_000L
+    private const val SECOND_KILL_MS = 25_000L
     private const val LOCK_WAIT_MS = 20_000L
 
     /** ملف كوكيز إنستغرام (يكتبه InstagramLoginActivity) */
@@ -127,6 +127,13 @@ object YtDlpBridge {
         if (clients != null) {
             req.addOption("--extractor-args", "youtube:player_client=$clients")
         }
+        // كاش ثابت داخل التطبيق: مشغّل يوتيوب + نتيجة حل التحدي لا تضيع بين التشغيلات
+        val cctx = appCtx
+        if (cctx != null) {
+            val cd = File(cctx.filesDir, "yt_cache")
+            cd.mkdirs()
+            req.addOption("--cache-dir", cd.absolutePath)
+        }
         // إنستغرام: نستخدم حسابه المربوط إن وُجد
         val ctx = appCtx
         if (ctx != null && url.contains("instagram.com", ignoreCase = true)) {
@@ -140,6 +147,7 @@ object YtDlpBridge {
 
     private fun run(url: String, clients: String?, killMs: Long): String {
         val pid = "ex" + System.nanoTime()
+        val tail = java.util.ArrayDeque<String>()
         val killer = Thread {
             try {
                 Thread.sleep(killMs)
@@ -149,10 +157,23 @@ object YtDlpBridge {
         }
         killer.isDaemon = true
         killer.start()
+        fun tailText(): String = synchronized(tail) { tail.joinToString(" | ") }
         try {
-            val resp = YoutubeDL.getInstance().execute(buildRequest(url, clients), pid, null)
-            lastErr = (resp.err ?: "").replace("\n", " ").takeLast(300)
+            val resp = YoutubeDL.getInstance().execute(buildRequest(url, clients), pid) { _, _, line ->
+                val l = line.trim()
+                if (l.isNotEmpty()) {
+                    synchronized(tail) {
+                        tail.addLast(l.take(140))
+                        while (tail.size > 4) tail.removeFirst()
+                    }
+                }
+            }
+            lastErr = ((resp.err ?: "").replace("\n", " ").takeLast(250) + " || " + tailText()).takeLast(400)
             return resp.out
+        } catch (e: Throwable) {
+            val t = tailText()
+            lastErr = "[${clients ?: "default"}] $t".takeLast(400)
+            throw RuntimeException("[${clients ?: "default"}] ${e.javaClass.simpleName} last: $t", e)
         } finally {
             killer.interrupt()
         }
@@ -171,6 +192,8 @@ object YtDlpBridge {
             for (k in 0 until fm.length()) {
                 val f = fm.optJSONObject(k) ?: continue
                 if (!f.optString("url").startsWith("http")) continue
+                val proto = f.optString("protocol", "")
+                if (proto.contains("m3u8") || proto.contains("dash")) continue
                 val vc = f.optString("vcodec", "none")
                 val ac = f.optString("acodec", "none")
                 if (vc == "none" && ac != "none") audio = true
@@ -196,7 +219,7 @@ object YtDlpBridge {
 
             val isYt = url.contains("youtube.com", true) || url.contains("youtu.be", true)
             val attempts = if (isYt) {
-                listOf<Pair<String?, Long>>(Pair(null, FIRST_KILL_MS), Pair("tv,visionos", SECOND_KILL_MS))
+                listOf<Pair<String?, Long>>(Pair(null, FIRST_KILL_MS), Pair("visionos", SECOND_KILL_MS))
             } else {
                 listOf<Pair<String?, Long>>(Pair(null, FIRST_KILL_MS))
             }
