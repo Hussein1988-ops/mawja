@@ -28,6 +28,7 @@ object YtDlpBridge {
     @Volatile private var ready = false
     @Volatile private var warmStarted = false
     @Volatile private var lastErr = ""
+    @Volatile private var lastTiming = ""
     @Volatile private var appCtx: Context? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -124,8 +125,11 @@ object YtDlpBridge {
         req.addOption("--socket-timeout", "15")
         req.addOption("--retries", "1")
         req.addOption("--extractor-retries", "1")
-        if (clients != null) {
-            req.addOption("--extractor-args", "youtube:player_client=$clients")
+        if (url.contains("youtube.com", true) || url.contains("youtu.be", true)) {
+            val parts = ArrayList<String>()
+            if (clients != null) parts.add("player_client=$clients")
+            parts.add("skip=hls,dash,translated_subs")
+            req.addOption("--extractor-args", "youtube:" + parts.joinToString(";"))
         }
         // كاش ثابت داخل التطبيق: مشغّل يوتيوب + نتيجة حل التحدي لا تضيع بين التشغيلات
         val cctx = appCtx
@@ -218,28 +222,42 @@ object YtDlpBridge {
             if (c2 != null && System.currentTimeMillis() - c2.first < CACHE_MS) return c2.second
 
             val isYt = url.contains("youtube.com", true) || url.contains("youtu.be", true)
-            val attempts = if (isYt) {
-                listOf<Pair<String?, Long>>(Pair(null, FIRST_KILL_MS), Pair("visionos", SECOND_KILL_MS))
+            val sp = app.getSharedPreferences("ytdlp_bridge", Context.MODE_PRIVATE)
+            val attempts: List<Pair<String?, Long>> = if (isYt) {
+                val vis = Pair<String?, Long>("visionos", 30_000L)
+                val def = Pair<String?, Long>(null, FIRST_KILL_MS)
+                if (sp.getString("best_attempt", "visionos") == "default") listOf(def, vis) else listOf(vis, def)
             } else {
-                listOf<Pair<String?, Long>>(Pair(null, FIRST_KILL_MS))
+                listOf(Pair<String?, Long>(null, FIRST_KILL_MS))
             }
 
             var best = ""
             var firstErr: Throwable? = null
+            val timing = StringBuilder()
             for ((clients, kill) in attempts) {
+                val t0 = System.currentTimeMillis()
+                val name = clients ?: "default"
                 try {
                     val o = run(url, clients, kill)
+                    val sec = (System.currentTimeMillis() - t0) / 1000
                     if (usable(o)) {
                         if (rich(o)) {
+                            timing.append("$name=${sec}s/rich ")
                             best = o
+                            if (isYt) sp.edit().putString("best_attempt", name).apply()
                             break
                         }
+                        timing.append("$name=${sec}s/poor ")
                         if (best.isEmpty()) best = o
+                    } else {
+                        timing.append("$name=${sec}s/empty ")
                     }
                 } catch (e: Throwable) {
+                    timing.append("$name=${(System.currentTimeMillis() - t0) / 1000}s/fail ")
                     if (firstErr == null) firstErr = e
                 }
             }
+            lastTiming = timing.toString().trim()
             if (best.isEmpty()) throw (firstErr ?: RuntimeException("no formats: $lastErr"))
             if (rich(best)) cache[url] = Pair(System.currentTimeMillis(), best)
             return best
@@ -261,7 +279,7 @@ object YtDlpBridge {
                                 ensureInit(app)
                                 val v = YoutubeDL.getInstance().version(app) ?: "?"
                                 val sp = app.getSharedPreferences("ytdlp_bridge", Context.MODE_PRIVATE)
-                                "ver=$v upd=${sp.getString("update_result", "none")} err=$lastErr"
+                                "ver=$v upd=${sp.getString("update_result", "none")} time=$lastTiming err=$lastErr"
                             } catch (e: Throwable) {
                                 "info failed: ${e.message}"
                             }
