@@ -88,7 +88,7 @@ class ExtractorEngine {
   static void _logErr(String m) {
     // ignore: avoid_print
     print(m);
-    debugErrors.add(m.length > 160 ? m.substring(0, 160) : m);
+    debugErrors.add(m.length > 420 ? m.substring(0, 420) : m);
   }
 
   // كاش لنتائج الاستخراج (10 دقائق) + منع تكرار نفس الطلب إذا كان قيد التنفيذ
@@ -104,8 +104,8 @@ class ExtractorEngine {
     final running = _inflight[key];
     if (running != null) return running;
     final f = _extractImpl(url)
-        .timeout(const Duration(seconds: 100), onTimeout: () {
-      _logErr('extract: timeout 100s');
+        .timeout(const Duration(seconds: 130), onTimeout: () {
+      _logErr('extract: timeout 130s');
       return ExtractResult();
     }).then((res) {
       if (!res.isEmpty && (res.videos.isNotEmpty || res.audios.isNotEmpty)) {

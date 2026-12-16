@@ -62,7 +62,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   String _statusText = '';
   Timer? _tick;
   int _secs = 0;
-  static const String _build = 'r7';
+  static const String _build = 'r8';
 
   final Map<String, List<DownloadOption>> _options = {
     'video': <DownloadOption>[],
@@ -130,7 +130,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
 
     try {
       final r = await ExtractorEngine.extract(widget.url)
-          .timeout(const Duration(seconds: 110));
+          .timeout(const Duration(seconds: 140));
       if (r.isEmpty) throw Exception('لم يتم العثور على وسائط في الرابط');
 
       if (!mounted) return;

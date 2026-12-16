@@ -44,7 +44,7 @@ class YtDlpEngine {
     try {
       final raw = await _ch
           .invokeMethod<String>('extract', {'url': url})
-          .timeout(const Duration(seconds: 75));
+          .timeout(const Duration(seconds: 110));
       if (raw == null || raw.trim().isEmpty) return null;
       final start = raw.indexOf('{');
       if (start < 0) return null;
